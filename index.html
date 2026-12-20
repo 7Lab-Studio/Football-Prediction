@@ -145,12 +145,20 @@ button{font-family:inherit}
 
 /* ---------- Topbar ---------- */
 #topbar{
-  position:sticky;top:0;z-index:50;height:var(--topbar-h);
-  display:flex;align-items:center;gap:14px;padding:0 26px;
+  position:sticky;top:0;z-index:50;min-height:var(--topbar-h);
+  display:flex;align-items:center;gap:14px;padding:0 26px;flex-wrap:wrap;
   background:rgba(8,12,22,.62);backdrop-filter:blur(20px);-webkit-backdrop-filter:blur(20px);
   border-bottom:1px solid var(--stroke);
 }
 [data-theme="light"] #topbar{background:rgba(255,255,255,.66)}
+/* brand mobile: hanya tampil di layar sempit (sidebar tersembunyi) */
+#topbar-brand{
+  display:none;align-items:center;gap:9px;font-size:15px;font-weight:800;letter-spacing:.2px;white-space:nowrap;min-width:0;
+}
+#topbar-brand .mark{width:30px;height:30px;border-radius:9px;background:linear-gradient(135deg,#22c55e,#38bdf8);display:grid;place-items:center;box-shadow:var(--glow);flex:none}
+#topbar-brand .mark svg{width:17px;height:17px}
+#topbar-brand span{background:linear-gradient(90deg,#22c55e,#38bdf8);-webkit-background-clip:text;background-clip:text;-webkit-text-fill-color:transparent}
+#topbar-brand i{font-style:normal;font-weight:800}
 .topbar-search{
   flex:1;max-width:430px;min-width:0;display:flex;align-items:center;gap:10px;
   background:var(--card);border:1px solid var(--stroke);border-radius:12px;padding:9px 14px;cursor:text;
@@ -189,6 +197,10 @@ button{font-family:inherit}
 .card-title .right{margin-left:auto;font-size:12px;font-weight:600;color:var(--muted)}
 .grid{display:grid;gap:16px}
 .grid>*{min-width:0}
+/* patch hosting: konten flex di dalam kartu boleh menyusut agar tidak saling menutupi */
+.card [style*="display:flex"]{min-width:0}
+.card [style*="display:flex"]>div{min-width:0}
+.conf-pill{flex:none}
 .g2{grid-template-columns:repeat(2,1fr)}
 .g3{grid-template-columns:repeat(3,1fr)}
 .g4{grid-template-columns:repeat(4,1fr)}
@@ -208,7 +220,7 @@ button{font-family:inherit}
   display:inline-flex;align-items:center;justify-content:center;gap:8px;
   padding:10px 18px;border-radius:11px;font-size:13.5px;font-weight:700;font-family:inherit;
   border:1px solid transparent;cursor:pointer;transition:all .18s var(--ease);white-space:nowrap;
-  -webkit-user-select:none;user-select:none;line-height:1.2;
+  -webkit-user-select:none;user-select:none;line-height:1.2;max-width:100%;min-width:0;
 }
 .btn svg{width:16px;height:16px}
 .btn-primary{background:linear-gradient(135deg,#1fb455,#22c55e);color:#04150b;box-shadow:0 8px 22px rgba(34,197,94,.25)}
@@ -226,6 +238,9 @@ button{font-family:inherit}
 .btn.sm{padding:7px 12px;font-size:12.5px;border-radius:9px}
 .btn.lg{padding:13px 26px;font-size:15px;border-radius:13px}
 .btn.block{width:100%}
+/* patch hosting: teks tombol panjang boleh wrap, tidak mendorong keluar kartu */
+.btn.block{white-space:normal}
+.btn svg{flex:none}
 .btn:disabled{opacity:.45;cursor:not-allowed;transform:none!important}
 .btn .spin{width:14px;height:14px;border:2px solid rgba(0,0,0,.25);border-top-color:currentColor;border-radius:50%;animation:spin .7s linear infinite}
 @keyframes spin{to{transform:rotate(360deg)}}
@@ -234,7 +249,7 @@ button{font-family:inherit}
 .segment button.on{background:var(--card-strong);color:var(--text);box-shadow:inset 0 0 0 1px var(--stroke)}
 
 /* ---------- Badges / chips ---------- */
-.badge{display:inline-flex;align-items:center;gap:5px;font-size:11px;font-weight:700;padding:3px 9px;border-radius:99px;letter-spacing:.3px;white-space:nowrap}
+.badge{display:inline-flex;align-items:center;gap:5px;font-size:11px;font-weight:700;padding:3px 9px;border-radius:99px;letter-spacing:.3px;white-space:nowrap;max-width:100%;overflow:hidden;text-overflow:ellipsis}
 .badge.green{background:var(--accent-soft);color:var(--accent)}
 .badge.blue{background:var(--accent2-soft);color:var(--accent2)}
 .badge.gold{background:var(--gold-soft);color:var(--gold)}
@@ -306,7 +321,7 @@ table.tbl{width:100%;border-collapse:collapse;font-size:13px}
 .match-row .team-line .sc.w{color:var(--win)} .match-row .team-line .sc.l{color:var(--lose)}
 .match-row .meta{display:flex;flex-direction:column;align-items:flex-end;gap:6px;flex:none}
 .match-row .league{font-size:11px;color:var(--muted);display:flex;align-items:center;gap:5px}
-.match-odds{display:flex;gap:6px}
+.match-odds{display:flex;gap:6px;flex-wrap:wrap}
 .odd-btn{
   min-width:56px;padding:7px 8px;border-radius:9px;background:rgba(140,155,190,.09);border:1px solid var(--stroke);
   text-align:center;cursor:pointer;transition:all .15s;flex:none;
@@ -327,9 +342,11 @@ table.tbl{width:100%;border-collapse:collapse;font-size:13px}
 [data-theme="light"] .match-hero{background:linear-gradient(140deg, rgba(21,163,74,.07), rgba(2,132,199,.05) 55%, rgba(192,127,16,.04))}
 .match-hero::before{content:'';position:absolute;inset:0;background:radial-gradient(600px 200px at 50% -40%, rgba(56,189,248,.15), transparent);pointer-events:none}
 .hero-grid{display:grid;grid-template-columns:1fr auto 1fr;align-items:center;gap:20px;position:relative;z-index:1}
-.hero-team{display:flex;flex-direction:column;align-items:center;gap:10px;text-align:center}
-.hero-team .name{font-size:17px;font-weight:800;line-height:1.25}
+.hero-team{display:flex;flex-direction:column;align-items:center;gap:10px;text-align:center;min-width:0}
+.hero-team .name{font-size:17px;font-weight:800;line-height:1.25;max-width:100%;overflow-wrap:anywhere}
 .hero-team .form{display:flex;gap:4px}
+.hero-score{min-width:0;max-width:100%}
+.hero-score .badge{max-width:100%;overflow:hidden;text-overflow:ellipsis}
 .form-dot{width:18px;height:18px;border-radius:6px;display:grid;place-items:center;font-size:9px;font-weight:800;color:#fff}
 .form-dot.W{background:var(--win)} .form-dot.D{background:var(--draw)} .form-dot.L{background:var(--lose)}
 .hero-score{text-align:center}
@@ -514,10 +531,11 @@ table.tbl{width:100%;border-collapse:collapse;font-size:13px}
 .streak-table td{font-variant-numeric:tabular-nums}
 
 /* ---------- Settings ---------- */
-.settings-row{display:flex;align-items:center;gap:14px;padding:15px 16px;border-radius:12px;background:var(--card);border:1px solid var(--stroke);margin-bottom:10px}
+.settings-row{display:flex;align-items:center;gap:14px;padding:15px 16px;border-radius:12px;background:var(--card);border:1px solid var(--stroke);margin-bottom:10px;flex-wrap:wrap}
 .settings-row .ico{width:40px;height:40px;border-radius:11px;display:grid;place-items:center;background:var(--card);border:1px solid var(--stroke);flex:none;color:var(--accent)}
 .settings-row .ico svg{width:18px;height:18px}
 .settings-row .body{flex:1;min-width:0}
+.settings-row .segment{flex:none;max-width:100%;flex-wrap:wrap}
 .settings-row b{display:block;font-size:13.5px}
 .settings-row p{font-size:12px;color:var(--muted)}
 .src-status{display:flex;align-items:center;gap:9px;padding:12px 14px;border-radius:11px;background:var(--card);border:1px solid var(--stroke);margin-bottom:8px}
@@ -594,21 +612,30 @@ table.tbl{width:100%;border-collapse:collapse;font-size:13px}
   .g23,.g32{grid-template-columns:1fr}
 }
 @media (max-width:1024px){
-  :root{--sidebar-w:0px}
+  /* drawer mobile: sidebar tetap selebar penuh, hanya margin konten utama yang dihilangkan */
   #sidebar{transform:translateX(-105%);box-shadow:var(--shadow)}
   #sidebar.open{transform:none}
   .main-wrap{margin-left:0}
   #scrim{position:fixed;inset:0;background:rgba(3,6,14,.6);z-index:55;opacity:0;pointer-events:none;transition:.3s}
   #scrim.on{opacity:1;pointer-events:auto}
+  /* drawer terbuka: kunci gulir body agar konten di belakang tidak ikut tergeser */
+  body.sidebar-open{overflow:hidden}
+  #sidebar{max-width:86vw}
+  .side-scroll{padding-bottom:20px}
 }
 @media (max-width:760px){
-  .page{padding:18px 14px 100px}
-  #topbar{padding:0 12px;gap:8px}
+  .page{padding:16px 14px calc(100px + env(safe-area-inset-bottom, 0px))}
+  #topbar{padding:8px 12px;gap:8px;flex-wrap:wrap}
+  #topbar-brand{display:flex}
+  .topbar-search{order:5;flex:1 1 100%;max-width:none}
   .topbar-search kbd{display:none}
   .topbar-search input{min-width:0;font-size:12.5px}
+  .topbar-right{margin-left:auto}
   .live-pulse{padding:5px 9px;font-size:11px}
   .live-pulse #live-count, .live-pulse span:last-child{font-size:11px}
 
+  /* --- patch mobile: grid 2 kolom -> 1 kolom penuh ke bawah --- */
+  .g2{grid-template-columns:1fr}
   .g3{grid-template-columns:1fr 1fr}
   .g4,.g6{grid-template-columns:1fr 1fr}
   .hero-score .big{font-size:32px}
@@ -617,18 +644,56 @@ table.tbl{width:100%;border-collapse:collapse;font-size:13px}
   .match-hero{padding:18px}
   .crest-lg{width:48px;height:48px}
   .notif-panel{right:10px;left:10px;width:auto}
-  .fab{right:16px;bottom:88px}
+  .fab{right:16px;bottom:calc(88px + env(safe-area-inset-bottom, 0px))}
+  #toast-root{left:14px;right:14px;max-width:none;bottom:calc(16px + env(safe-area-inset-bottom, 0px))}
+  .modal{max-height:92vh}
+
+  /* --- patch hosting: susun hero jadi 3 baris di layar sempit --- */
+  .hero-grid{grid-template-columns:1fr;gap:12px;justify-items:center}
+  .hero-grid .hero-score{order:-1}
+  .hero-team{flex-direction:row;justify-content:center;flex-wrap:wrap;gap:10px}
+  .hero-team .name{font-size:14px;text-align:center}
+
+  /* --- patch hosting: nama tim panjang boleh terpotong-wrap --- */
+  .match-row .team-line span{min-width:0;overflow-wrap:anywhere}
+  .match-row .meta{min-width:0}
+
+  /* --- patch hosting: header seksi + tombol tidak saling menutupi --- */
+  .sec-head{flex-wrap:wrap;row-gap:6px}
+  .sec-head .spacer{display:none}
+  .sec-head .btn{margin-left:auto}
+  .sec-head h2{font-size:15px;flex-wrap:wrap}
 }
 @media (max-width:520px){
   #topbar{gap:6px}
-  .topbar-search{max-width:none}
   .live-pulse{padding:5px 7px}
 
-  .g2,.g3,.g4,.g6{grid-template-columns:1fr}
+  .g3,.g4,.g6{grid-template-columns:1fr}
   .match-row{flex-wrap:wrap}
   .match-row .meta{width:100%;flex-direction:row;justify-content:space-between;align-items:center}
+  .match-row .match-odds{flex-wrap:wrap}
   .tabs{gap:0}
   .tab{padding:9px 11px;font-size:12.5px}
+
+  /* --- patch hosting: tombol aksi parlay boleh turun baris --- */
+  #pl-actions, .btn-row{flex-wrap:wrap}
+  #pl-actions .btn, .btn-row .btn{max-width:100%;white-space:normal}
+
+  /* --- patch hosting: papan skor detail laga direnggangkan --- */
+  .hero-score .big{gap:8px;letter-spacing:1px}
+  .hero-grid{gap:10px}
+  .match-hero{padding:14px}
+
+  /* --- patch hosting: pemilih onboarding 2 kolom jadi 1 di ponsel kecil --- */
+  .ob-choose{grid-template-columns:1fr}
+}
+@media (max-width:380px){
+  /* --- patch hosting: ponsel sangat sempit — pill LIVE & ikon dipadatkan --- */
+  .live-pulse span:last-child{display:none}
+  .icon-btn{width:34px;height:34px;border-radius:9px}
+  #topbar-brand i{font-size:13.5px}
+  #topbar-brand .mark{width:26px;height:26px;border-radius:8px}
+  #topbar-brand .mark svg{width:14px;height:14px}
 }
 
 </style>
@@ -663,6 +728,12 @@ table.tbl{width:100%;border-collapse:collapse;font-size:13px}
       <button class="icon-btn" id="menu-btn" aria-label="Menu" style="display:none">
         <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M3 6h18M3 12h18M3 18h18"/></svg>
       </button>
+      <div id="topbar-brand" aria-label="FootIQ AI" onclick="Router.go('dashboard')">
+        <div class="mark">
+          <svg viewBox="0 0 24 24" fill="none" stroke="#04150b" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="9"/><path d="M12 3v18M3 12h18"/></svg>
+        </div>
+        <i>Foot<span>IQ</span> AI</i>
+      </div>
       <div class="topbar-search" id="topbar-search" role="search">
         <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><circle cx="11" cy="11" r="7"/><path d="M21 21l-4.3-4.3"/></svg>
         <input id="search-input" type="text" placeholder="Cari pertandingan, tim, liga…" autocomplete="off">
@@ -707,7 +778,7 @@ table.tbl{width:100%;border-collapse:collapse;font-size:13px}
 'use strict';
 
 const FOOTIQ_CONFIG = {
-  version: '3.0.0',
+  version: '3.2.0',
   buildDate: '2026-12-20',
   brand: 'FootIQ AI',
   tagline: 'Prediksi Sepak Bola Cerdas Berbasis AI',
@@ -727,31 +798,54 @@ const FOOTIQ_CONFIG = {
       baseUrl: 'https://www.thesportsdb.com/api/v1/json',
       key: '3',
     },
-    /* API-Football (api-sports.io) — statistik mendalam. Opsional: isi key untuk mengaktifkan */
+    /* RapidAPI — Free API Live Football Data: sumber untuk fitur yang TIDAK
+       tercover SharpAPI (klasemen real, H2H, statistik laga, logo tim).
+       Kuota tier gratis 100 req/bulan -> semua panggilan on-demand + cache
+       localStorage tahan lama + penghitung kuota bulanan. */
     football: {
-      baseUrl: 'https://v3.football.api-sports.io',
-      key: '',
+      baseUrl: 'https://free-api-live-football-data.p.rapidapi.com',
+      key: '8e2a88619amsh498a54b5b49d48bp160687jsn7ada664ee010',
+      monthlyQuota: 100,
     },
-    /* NewsAPI.org — opsional; tanpa key aplikasi memakai Google News RSS via proxy publik */
-    news: { key: '' },
-    /* Open-Meteo — cuaca pertandingan, gratis tanpa key */
-    openmeteo: { baseUrl: 'https://api.open-meteo.com/v1/forecast' },
+    /* Flashscore Scraper API — via Supabase Edge Function "flashscore-api"
+       (menggantikan server lokal localhost:8000). Jadwal harian + skor live
+       tanpa kuota; bila gagal -> fallback otomatis ke sumber lain. */
+    flashscore: {
+      baseUrl: 'https://hfxjkffzrfilgdalpyps.supabase.co/functions/v1/flashscore-api',
+      pollLiveMs: 45e3,      // polling laga live: 45 detik (30-60 dtk)
+      pollAllMs: 10 * 60e3,  // muat ulang jadwal penuh: 10 menit
+    },
+    /* football-data.org — token Bearer valid, namun subscription belum
+       meng-cover kompetisi mana pun (resource /v4/competitions/... => 403).
+       Ditanam sebagai sumber cadangan; aktif otomatis bila kelak izinnya
+       diberikan (panggilan tidak dibuat sekarang agar kuota tidak terbuang). */
+    fdo: {
+      baseUrl: 'https://api.football-data.org/v4',
+      key: '60e4730f-3c80-45a7-a59e-44da709efaed',
+    },
+    /* NewsAPI.org — dihapus: fitur berita bola dinonaktifkan */
+    /* Open-Meteo — dihapus: fitur cuaca dinonaktifkan */
     /* LLM untuk chat AI — via Supabase Edge Function "ai-chat" (model Gemini,
-       key rahasia tersimpan aman di Supabase, tidak pernah ada di file ini).
-       Aktif otomatis begitu api.supabase.anonKey ditanam (lihat ai-chat/DEPLOY.md).
-       Alternatif: isi "key" dengan key GLM (open.bigmodel.cn) untuk memakai baseUrl. */
+       key rahasia GEMINI_API_KEY tersimpan aman di Supabase, tidak pernah ada
+       di file ini). Aktif otomatis begitu api.supabase.anonKey ditanam
+       (deploy edge function: lihat DEPLOY.md di paket deliverable).
+       Alternatif: isi "key" dengan key GLM (open.bigmodel.cn) untuk memakai baseUrl.
+       Catatan: bila edge function belum dideploy / upstream Gemini padat
+       (404/502/504), aplikasi otomatis memakai fallback analitik lokal. */
     llm: {
-      edgeUrl: 'https://jzyqhijojukfrwiobiay.supabase.co/functions/v1/ai-chat',
+      edgeUrl: 'https://hfxjkffzrfilgdalpyps.supabase.co/functions/v1/dynamic-api',
       baseUrl: 'https://open.bigmodel.cn/api/paas/v4/chat/completions',
       key: '',
       model: 'gemini-3.5-flash',
       maxTokens: 900,
     },
-    /* Supabase — auth & sinkronisasi cloud (project "AIFootball prediction").
-       Isi anonKey dari Project Settings > API untuk mengaktifkan login cloud. */
+    /* Supabase — auth & sinkronisasi cloud (project "aaammmmm11113132@gmail.com's
+       Project", ref hfxjkffzrfilgdalpyps). Publishable key sudah ditanam — login,
+       sinkronisasi prediksi/bookmark aktif setelah supabase_schema.sql dijalankan;
+       chat Gemini aktif setelah edge function ai-chat dideploy (lihat DEPLOY.md). */
     supabase: {
-      url: 'https://jzyqhijojukfrwiobiay.supabase.co',
-      anonKey: '',
+      url: 'https://hfxjkffzrfilgdalpyps.supabase.co',
+      anonKey: 'sb_publishable_syIf04aBw7qxDC5qQNkIoQ_Ca67xt2N',
     },
   },
 
@@ -767,18 +861,18 @@ const FOOTIQ_CONFIG = {
 
   /* ============ LIGA UTAMA (slug SharpAPI ditemukan otomatis saat runtime) ============ */
   leagues: [
-    { slug: 'england_-_premier_league',  name: 'Premier League',  short: 'EPL',  country: 'Inggris',   flag: '🏴', primary: true },
-    { slug: 'spain_-_la_liga',           name: 'La Liga',         short: 'LAL',  country: 'Spanyol',   flag: '🇪🇸', primary: true, alt: ['spain_-_laliga','spain_-_la_liga_ea_sports'] },
-    { slug: 'italy_-_serie_a',           name: 'Serie A',         short: 'SEA',  country: 'Italia',    flag: '🇮🇹', primary: true },
-    { slug: 'germany_-_bundesliga',       name: 'Bundesliga',      short: 'BUN',  country: 'Jerman',    flag: '🇩🇪', primary: true },
-    { slug: 'france_-_ligue_1',           name: 'Ligue 1',         short: 'LI1',  country: 'Prancis',   flag: '🇫🇷', primary: true, alt: ['france_-_ligue_one'] },
-    { slug: 'netherlands_-_eredivisie',   name: 'Eredivisie',      short: 'ERE',  country: 'Belanda',   flag: '🇳🇱', primary: true },
-    { slug: 'portugal_-_primeira_liga',   name: 'Primeira Liga',  short: 'POR',  country: 'Portugal',  flag: '🇵🇹', primary: true, alt: ['portugal_-_liga_portugal'] },
-    { slug: 'uefa_-_champions_league',    name: 'Champions League', short: 'UCL', country: 'Eropa',    flag: '🏆', primary: true },
-    { slug: 'uefa_-_europa_league',       name: 'Europa League',  short: 'UEL',  country: 'Eropa',     flag: '🥈', primary: false },
-    { slug: 'spain_-_la_liga_2',          name: 'La Liga 2',       short: 'LL2',  country: 'Spanyol',   flag: '🇪🇸', primary: false },
-    { slug: 'england_-_championship',     name: 'Championship',   short: 'CHA',  country: 'Inggris',   flag: '🏴', primary: false },
-    { slug: 'italy_-_serie_b',            name: 'Serie B',         short: 'SEB',  country: 'Italia',    flag: '🇮🇹', primary: false },
+    { slug: 'england_-_premier_league',  name: 'Premier League',  short: 'EPL', rffId: 7,  country: 'Inggris',   flag: '🏴', primary: true },
+    { slug: 'spain_-_la_liga',           name: 'La Liga',         short: 'LAL', rffId: 11,  country: 'Spanyol',   flag: '🇪🇸', primary: true, alt: ['spain_-_laliga','spain_-_la_liga_ea_sports'] },
+    { slug: 'italy_-_serie_a',           name: 'Serie A',         short: 'SEA', rffId: 17,  country: 'Italia',    flag: '🇮🇹', primary: true },
+    { slug: 'germany_-_bundesliga',       name: 'Bundesliga',      short: 'BUN', rffId: 25,  country: 'Jerman',    flag: '🇩🇪', primary: true },
+    { slug: 'france_-_ligue_1',           name: 'Ligue 1',         short: 'LI1', rffId: 35,  country: 'Prancis',   flag: '🇫🇷', primary: true, alt: ['france_-_ligue_one'] },
+    { slug: 'netherlands_-_eredivisie',   name: 'Eredivisie',      short: 'ERE', rffId: 57,  country: 'Belanda',   flag: '🇳🇱', primary: true },
+    { slug: 'portugal_-_primeira_liga',   name: 'Primeira Liga',  short: 'POR', rffId: 73,  country: 'Portugal',  flag: '🇵🇹', primary: true, alt: ['portugal_-_liga_portugal'] },
+    { slug: 'uefa_-_champions_league',    name: 'Champions League', short: 'UCL', rffId: 572, country: 'Eropa',    flag: '🏆', primary: true },
+    { slug: 'uefa_-_europa_league',       name: 'Europa League',  short: 'UEL', rffId: 573,  country: 'Eropa',     flag: '🥈', primary: false },
+    { slug: 'spain_-_la_liga_2',          name: 'La Liga 2',       short: 'LL2', rffId: 12,  country: 'Spanyol',   flag: '🇪🇸', primary: false },
+    { slug: 'england_-_championship',     name: 'Championship',   short: 'CHA', rffId: 1,  country: 'Inggris',   flag: '🏴', primary: false },
+    { slug: 'italy_-_serie_b',            name: 'Serie B',         short: 'SEB', rffId: 18,  country: 'Italia',    flag: '🇮🇹', primary: false },
   ],
 
   /* ============ PASAR TARUHAN ENGINE AI (18 pasar) ============ */
@@ -983,8 +1077,18 @@ const U = {
       let data = null;
       try { data = JSON.parse(text); } catch (e) { data = { _raw: text }; }
       if (!res.ok) {
-        const err = new Error((data && (data.error?.message || data.message || data.detail || data.error)) || ('HTTP ' + res.status));
-        err.status = res.status; err.data = data;
+        /* petakan error_code Supabase auth ke pesan Indonesia yang bisa dipahami */
+        const EQ = {
+          email_not_confirmed: 'Email belum dikonfirmasi — buka tautan konfirmasi yang dikirim ke kotak masuk Anda (cek folder spam).',
+          invalid_credentials: 'Email atau kata sandi salah.',
+          user_already_exists: 'Email sudah terdaftar — silakan masuk.',
+          email_exists: 'Email sudah terdaftar — silakan masuk.',
+          over_email_send_rate_limit: 'Terlalu banyak email terkirim — tunggu beberapa menit.',
+        };
+        const ec = data && (data.error_code || data.code_str) ? String(data.error_code || data.code_str).toLowerCase() : null;
+        const msg = (ec && EQ[ec]) || (data && (data.error?.message || data.msg || data.message || data.detail || data.error)) || ('HTTP ' + res.status);
+        const err = new Error(msg);
+        err.status = res.status; err.code = ec; err.data = data;
         throw err;
       }
       return data;
@@ -1269,21 +1373,8 @@ const DEMO = (() => {
     ['Deniz Undav','Stuttgart','Penyerang',9,0.72],['Ermedin Demirovic','VfB Stuttgart','Penyerang',8,0.7],
   ];
 
-  /* Berita demo */
-  const NEWS = [
-    { title: 'Analisis: Mengapa pola serangan Manchester City makin sulit dibaca', cat: 'Taktik', mins: 35 },
-    { title: 'Real Madrid siapkan rotasi menjelang laga big-match akhir pekan', cat: 'Tim', mins: 80 },
-    { title: 'Statistik mengejutkan: rata-rata gol Liga Inggris naik 12% musim ini', cat: 'Statistik', mins: 120 },
-    { title: 'Inter Milan incar rekor clean sheet beruntun Serie A', cat: 'Tim', mins: 160 },
-    { title: 'Luka pemain kunci Bayern mulai pulih jelang laga tandang', cat: 'Cedera', mins: 200 },
-    { title: 'PSV dan taktik pressing tinggi yang menakutkan di Eredivisie', cat: 'Taktik', mins: 260 },
-    { title: 'Bursa transfer: gelandang kreatif jadi incaran klub Liga Primer', cat: 'Transfer', mins: 300 },
-    { title: 'Scout report: winger muda Benfica yang dipantau klub-klub Eropa', cat: 'Talenta', mins: 360 },
-    { title: 'Napoli perkuat pertahanan dengan formasi tiga bek baru', cat: 'Taktik', mins: 400 },
-    { title: 'Rekor penonton Eredivisie pecah musim ini', cat: 'Liga', mins: 420 },
-    { title: 'Seberapa besar pengaruh jadwal padat terhadap akurasi prediksi?', cat: 'Analisis', mins: 480 },
-    { title: 'Atalanta dan mesin gol kolektif: bukan lagi tim satu pemain', cat: 'Taktik', mins: 520 },
-  ];
+  /* Berita demo — dikosongkan (fitur berita bola dinonaktifkan) */
+  const NEWS = [];
 
   /* ---------- generator ---------- */
   function teamObj(leagueKey, t, idx) {
@@ -1504,6 +1595,7 @@ const API = {
     sharp:   { ok: false, state: 'init', remaining: null, limit: 12, lastError: null, lastOk: null },
     sportsdb:{ ok: false, state: 'init', lastError: null },
     football:{ ok: false, state: FOOTIQ_CONFIG.hasKey('football') ? 'init' : 'off' },
+    flashscore:{ ok: false, state: 'init', lastError: null, lastOk: null },
     news:    { ok: false, state: 'init', lastError: null },
     weather: { ok: false, state: 'init' },
     llm:     { ok: false, state: FOOTIQ_CONFIG.hasKey('llm') ? 'init' : 'off' },
@@ -1733,56 +1825,155 @@ const API = {
     return null;
   },
 
-  /* ================= API-FOOTBALL (opsional) ================= */
-  async football(path, params) {
-    if (!FOOTIQ_CONFIG.api.football.key) throw Object.assign(new Error('API-Football nonaktif'), { code: 'no_key' });
-    const qs = new URLSearchParams(params || {}).toString();
-    const data = await U.fetchJSON(FOOTIQ_CONFIG.api.football.baseUrl + path + (qs ? '?' + qs : ''), {
-      headers: { 'x-apisports-key': FOOTIQ_CONFIG.api.football.key },
-      timeout: 12000,
-    });
-    this.status.football.ok = true; this.status.football.state = 'live';
-    return data.response || [];
-  },
-
-  /* ================= BERITA (Google News RSS via proxy) ================= */
-  async newsRSS(query, lang) {
-    const ck = 'news:' + query;
-    const hit = this.cacheGet(ck); if (hit) return hit;
-    const rssUrl = `https://news.google.com/rss/search?q=${encodeURIComponent(query)}&hl=${lang || 'id'}&gl=ID&ceid=ID:id`;
-    const proxied = 'https://api.allorigins.win/raw?url=' + encodeURIComponent(rssUrl);
-    try {
-      const txt = await (await fetch(proxied, { signal: AbortSignal.timeout ? AbortSignal.timeout(11000) : undefined })).text();
-      const doc = new DOMParser().parseFromString(txt, 'text/xml');
-      const items = Array.from(doc.querySelectorAll('item')).slice(0, 12).map(it => ({
-        title: (it.querySelector('title') || {}).textContent || '',
-        url: (it.querySelector('link') || {}).textContent || '',
-        source: (it.querySelector('source') || {}).textContent || 'Google News',
-        at: new Date((it.querySelector('pubDate') || {}).textContent || Date.now()).toISOString(),
-      })).filter(x => x.title);
-      this.cacheSet(ck, items, FOOTIQ_CONFIG.cache.newsTtl);
-      this.status.news.ok = true; this.status.news.state = 'live'; this.status.news.lastError = null;
-      return items;
-    } catch (e) {
-      this.status.news.lastError = e.message; this.status.news.state = 'error';
+  /* ================= FLASHSCORE SCRAPER (Supabase Edge Function "flashscore-api") =================
+     fetchMatches()  -> GET /matches?sport=football           (jadwal harian)
+     fetchLive()     -> GET /matches/live?sport=football      (laga berlangsung)
+     liveUpdates()   -> GET /matches/live-updates?sport=football (skor ringan, polling)
+     Struktur respons: { competitions: [ { name, country: {name},
+       matches: [ { id, status, start_time(ISO UTC), home/away: {name, short_name},
+       home_score|null, away_score|null } ] } ] } */
+  fs: {
+    _warned: false,
+    async _get(path, timeout) {
+      const cfg = FOOTIQ_CONFIG.api.flashscore, sb = FOOTIQ_CONFIG.api.supabase;
+      /* header auth Supabase: wajib bila verify_jwt aktif, tidak mengganggu bila tidak */
+      const headers = {};
+      if (sb && sb.anonKey) { headers['apikey'] = sb.anonKey; headers['Authorization'] = 'Bearer ' + sb.anonKey; }
+      try {
+        const data = await U.fetchJSON(cfg.baseUrl + path + '?sport=football', { timeout: timeout || 6000, headers });
+        API.status.flashscore.ok = true; API.status.flashscore.state = 'live';
+        API.status.flashscore.lastOk = new Date().toISOString(); API.status.flashscore.lastError = null;
+        return data;
+      } catch (e) {
+        API.status.flashscore.ok = false; API.status.flashscore.state = 'error';
+        API.status.flashscore.lastError = e.message || String(e);
+        throw e;
+      }
+    },
+    async fetchMatches() {
+      const d = await this._get('/matches');
+      return (d && d.competitions) || [];
+    },
+    async fetchLive() {
+      const d = await this._get('/matches/live');
+      return (d && d.competitions) || [];
+    },
+    async liveUpdates() {
+      const d = await this._get('/matches/live-updates', 5000);
+      /* edge function boleh balas {updates:[...]} (ringan) ATAU {competitions:[...]}
+         (bentuk penuh) — ratakan ke daftar objek laga sebelum dipakai polling */
+      if (d && Array.isArray(d.updates)) return d.updates;
+      if (d && Array.isArray(d.competitions)) {
+        const out = [];
+        for (const c of d.competitions) for (const m of (c && c.matches) || []) out.push(m);
+        return out;
+      }
       return [];
-    }
+    },
+    /* normalisasi -> format internal aplikasi */
+    normCompetitions(comps) {
+      const out = [];
+      for (const c of comps || []) {
+        const lgName = (c && c.name) || 'Liga';
+        const country = (c && c.country && c.country.name) || '';
+        for (const m of (c && c.matches) || []) {
+          if (!m || !m.id || !(m.home && m.away)) continue;
+          const status = m.status === 'live' ? 'live' : m.status === 'finished' ? 'finished' : 'upcoming';
+          const hasScore = m.home_score != null && m.away_score != null;
+          /* jaga-jaga: start_time kosong/tak valid tidak boleh mematikan seluruh batch */
+          let start;
+          try { const t = new Date(m.start_time); if (isNaN(t.getTime())) throw 0; start = t.toISOString(); }
+          catch (e) { start = new Date().toISOString(); }
+          out.push({
+            id: String(m.id), source: 'fs', fsId: String(m.id),
+            league: lgName, leagueShort: lgName.slice(0, 3).toUpperCase(),
+            country, flag: '⚽', leagueSlug: null,
+            home: m.home.name, away: m.away.name,
+            homeTeam: { name: m.home.name, shortName: m.home.short_name, logo: null },
+            awayTeam: { name: m.away.name, shortName: m.away.short_name, logo: null },
+            start,
+            status, isLive: status === 'live',
+            score: hasScore ? { h: m.home_score, a: m.away_score } : null,
+            scoreVs: !hasScore,       /* skor null -> tampil '-' di baris tim */
+            bookCount: 0, marketCount: 0, demo: false,
+          });
+        }
+      }
+      return out;
+    },
   },
-  async newsForTeam(teamName) { return this.newsRSS('sepak bola ' + teamName); },
-  async newsGeneral() { return this.newsRSS('liga sepak bola Eropa'); },
 
-  /* ================= CUACA (Open-Meteo) ================= */
-  async weather(lat, lng) {
-    const ck = 'wx:' + lat + ',' + lng;
-    const hit = this.cacheGet(ck); if (hit) return hit;
-    try {
-      const url = `${FOOTIQ_CONFIG.api.openmeteo.baseUrl}?latitude=${lat}&longitude=${lng}&current=temperature_2m,relative_humidity_2m,precipitation,weather_code,wind_speed_10m&timezone=auto`;
-      const data = await U.fetchJSON(url);
-      this.cacheSet(ck, data.current, FOOTIQ_CONFIG.cache.weatherTtl);
-      this.status.weather.ok = true; this.status.weather.state = 'live';
-      return data.current;
-    } catch (e) { this.status.weather.state = 'error'; return null; }
+  /* ================= RAPIDAPI FOOTBALL — klasemen, H2H, statistik =================
+     Sumber untuk fitur yang tidak tercover SharpAPI. Kuota gratis 100 req/bulan:
+     semua panggilan on-demand, cache localStorage tahan lama, penghitung kuota. */
+  rff: {
+    _monthKey() { const d = new Date(); return d.getFullYear() + '-' + String(d.getMonth() + 1).padStart(2, '0'); },
+    used() {
+      try {
+        const st = JSON.parse(localStorage.getItem('footiq_rff_use') || '{}');
+        return st.month === this._monthKey() ? (st.count || 0) : 0;
+      } catch (e) { return 0; }
+    },
+    _stamp() {
+      try { localStorage.setItem('footiq_rff_use', JSON.stringify({ month: this._monthKey(), count: this.used() + 1 })); } catch (e) {}
+    },
+    remaining() { return Math.max(0, FOOTIQ_CONFIG.api.football.monthlyQuota - this.used()); },
+    cacheGet(key) {
+      try {
+        const c = JSON.parse(localStorage.getItem('footiq_rff_' + key) || 'null');
+        if (c && Date.now() - c.at < c.ttl) return c.data;
+      } catch (e) {}
+      return null;
+    },
+    cacheSet(key, data, ttl) {
+      try { localStorage.setItem('footiq_rff_' + key, JSON.stringify({ at: Date.now(), ttl, data })); } catch (e) {}
+    },
+    async fetch(path, params, ttl) {
+      const cfg = FOOTIQ_CONFIG.api.football;
+      if (!cfg.key) throw Object.assign(new Error('RapidAPI football nonaktif'), { code: 'no_key' });
+      const ck = path + ':' + JSON.stringify(params || {});
+      const hit = this.cacheGet(ck);
+      if (hit !== null) return hit;
+      if (this.remaining() <= 0) throw Object.assign(new Error('Kuota RapidAPI bulanan habis'), { code: 'quota' });
+      const qs = new URLSearchParams(params || {}).toString();
+      this._stamp();
+      const data = await U.fetchJSON(cfg.baseUrl + path + (qs ? '?' + qs : ''), {
+        headers: { 'x-rapidapi-key': cfg.key, 'x-rapidapi-host': 'free-api-live-football-data.p.rapidapi.com' },
+        timeout: 15000,
+      });
+      API.status.football.ok = true; API.status.football.state = 'live'; API.status.football.lastError = null;
+      this.cacheSet(ck, data, ttl);
+      return data;
+    },
+    async matchesByDate(date) {
+      const d = await this.fetch('/football-get-matches-by-date', { date }, 24 * 3600e3);
+      return ((d || {}).response || {}).matches || [];
+    },
+    async standings(leagueId) {
+      const d = await this.fetch('/football-get-standing-all', { leagueid: String(leagueId) }, 7 * 24 * 3600e3);
+      return ((d || {}).response || {}).standing || [];
+    },
+    async h2h(eventId) {
+      const d = await this.fetch('/football-get-head-to-head', { eventid: String(eventId) }, 7 * 24 * 3600e3);
+      return (((d || {}).response || {}).lineup || {}).matches || [];
+    },
+    async matchStats(eventId) {
+      const d = await this.fetch('/football-get-match-all-stats', { eventid: String(eventId) }, 7 * 24 * 3600e3);
+      return ((d || {}).response || {}).stats || [];
+    },
+    teamLogoURL(teamId) {
+      /* pola CDN identik dengan respons /football-team-logo — hemat kuota */
+      return teamId ? 'https://images.fotmob.com/image_resources/logo/teamlogo/' + teamId + '_large.png' : null;
+    },
   },
+
+  /* ================= BERITA (dihapus — fitur berita bola dinonaktifkan) ================= */
+  async newsRSS(query, lang) { return []; },
+  async newsForTeam(teamName) { return []; },
+  async newsGeneral() { return []; },
+
+  /* ================= CUACA (dihapus) ================= */
+  async weather(lat, lng) { return null; },
 
   /* ================= LLM (chat AI) =================
      Rute utama : Edge Function Supabase "ai-chat" (Gemini, key rahasia
@@ -1792,7 +1983,7 @@ const API = {
     const cfg = FOOTIQ_CONFIG.api.llm, sb = FOOTIQ_CONFIG.api.supabase;
     let url = cfg.baseUrl, key = cfg.key;
     if (!key && sb.anonKey) { url = cfg.edgeUrl; key = sb.anonKey; }
-    if (!key) throw Object.assign(new Error('LLM nonaktif'), { code: 'no_key' });
+    if (!key) throw Object.assign(new Error('LLM nonaktif — Supabase anonKey belum ditanam'), { code: 'no_key' });
     const data = await U.fetchJSON(url, {
       method: 'POST',
       headers: { 'Authorization': 'Bearer ' + key, 'Content-Type': 'application/json' },
@@ -1803,6 +1994,9 @@ const API = {
     const txt = data.choices && data.choices[0] && data.choices[0].message;
     return (txt && (txt.content || txt.reasoning_content)) || '';
   },
+
+  /* Status terakhir LLM — dipakai UI untuk menampilkan penyebab kegagalan */
+  llmState() { return this.status.llm; },
 
   healthSnapshot() {
     return JSON.parse(JSON.stringify(this.status));
@@ -1834,11 +2028,15 @@ const Sources = {
   async initialLoad() {
     if (this.syncing) return;
     this.syncing = true;
+    this.loadFs();    /* Flashscore cloud: jadwal + skor (edge function flashscore-api) */
+    this.loadRff();   /* RapidAPI: id laga hari ini (cache 24 jam, on-demand) */
     try {
       await API.sports().catch(() => {});   // resolusi slug liga (1 req)
       const events = await API.sharpEventsAll().catch(() => null);
       if (events && events.length) {
         this.matches = events;
+        this.mergeRffMatches();   /* gabungkan id RapidAPI setelah daftar sharp terisi */
+        this.mergeFsMatches();    /* idem: jadwal Flashscore lokal */
         this.lastSync = new Date().toISOString();
         /* odds konsensus: moneyline + total + btts (3 req) */
         const [ml, tg, btts] = await Promise.allSettled([
@@ -1857,6 +2055,186 @@ const Sources = {
       this.syncing = false;
       this.emit();
     }
+  },
+
+  /* ---------- Flashscore scraper lokal: jadwal & skor live ---------- */
+  fsMatches: [],
+  fsLoading: true,           /* indikator loading utama */
+  _fsErrToast: false,        /* toast error hanya sekali */
+  async loadFs() {
+    try {
+      const comps = await API.fs.fetchMatches();
+      this.fsMatches = API.fs.normCompetitions(comps);
+      this.fsLoading = false;
+      this.mergeFsMatches();
+      this.fsStartPolling();
+    } catch (e) {
+      this.fsLoading = false;
+      /* edge function tak terjangkau -> beri tahu sekali, lalu diam */
+      if (!this._fsErrToast) {
+        this._fsErrToast = true;
+        setTimeout(() => UI.toast('Flashscore tidak terhubung (' + U.esc(e.message) + '). Pastikan edge function "flashscore-api" sudah dideploy — aplikasi tetap memakai sumber data lain.', 'warn', 'Flashscore'), 1500);
+      }
+    }
+  },
+  mergeFsMatches() {
+    /* jadwalkan ulang seluruh daftar berdasar waktu mulai */
+    const norm = s => String(s || '').toLowerCase().replace(/[^a-z0-9]/g, '');
+    for (const fm of this.fsMatches) {
+      /* hindari duplikat: liga+tim sama dalam jendela 4 jam dari sumber lain */
+      const dup = this.matches.find(sm => sm.source !== 'fs' &&
+        Math.abs(new Date(sm.start) - new Date(fm.start)) < 4 * 36e5 &&
+        norm(sm.home).includes(norm(fm.home).slice(0, 8)) && norm(sm.away).includes(norm(fm.away).slice(0, 8)));
+      const idx = this.matches.findIndex(x => x.id === fm.id);
+      if (dup) {
+        /* sumber lain lebih diutamakan; buang salinan fs lama bila ada agar tak dobel */
+        if (idx >= 0 && this.matches[idx].source === 'fs' && this.matches[idx] !== fm) this.matches.splice(idx, 1);
+        continue;
+      }
+      if (idx >= 0) {
+        /* id fs sudah ada: GANTI objek lamanya (referensi lama jadi basi bila hanya dilewati —
+           polling skor live kemudian memutasi objek baru dan daftar utama tidak ikut terbarui) */
+        if (this.matches[idx].source === 'fs') {
+          const old = this.matches[idx];
+          ['rffId', 'rffLeagueId', 'rffHomeId', 'rffAwayId'].forEach(k => { if (old[k] && !fm[k]) fm[k] = old[k]; });
+          if (old.homeTeam && old.homeTeam.logo && fm.homeTeam && !fm.homeTeam.logo) fm.homeTeam.logo = old.homeTeam.logo;
+          if (old.awayTeam && old.awayTeam.logo && fm.awayTeam && !fm.awayTeam.logo) fm.awayTeam.logo = old.awayTeam.logo;
+          this.matches[idx] = fm;
+        }
+        continue;
+      }
+      this.matches.push(fm);
+    }
+    this.matches = U.sortBy(this.matches, 'start');
+    this.emit();
+  },
+  fsPollTimer: null,
+  fsAllTimer: null,
+  fsStartPolling() {
+    if (this.fsPollTimer) return;
+    const cfg = FOOTIQ_CONFIG.api.flashscore;
+    /* polling ringan utk laga live (45 dtk) + jadwal penuh (10 menit) */
+    this.fsPollTimer = setInterval(() => this.fsPollLive(), cfg.pollLiveMs);
+    this.fsAllTimer = setInterval(() => this.loadFs().then(() => this.fsPollLive()).catch(() => {}), cfg.pollAllMs);
+  },
+  async fsPollLive() {
+    if (!this.fsMatches.some(m => m.isLive)) return;
+    try {
+      const ups = await API.fs.liveUpdates();
+      let changed = false;
+      for (const u of ups || []) {
+        if (!u || u.id == null) continue;
+        const h = u.home_score != null ? u.home_score : null, a = u.away_score != null ? u.away_score : null;
+        /* mutasi salinan di fsMatches DAN di daftar utama (bisa jadi objek berbeda
+           setelah reload jadwal penuh — keduanya wajib ikut diperbarui) */
+        for (const arr of [this.fsMatches, this.matches]) {
+          const m = arr.find(x => x.source === 'fs' && x.fsId === String(u.id));
+          if (!m) continue;
+          if (h != null && a != null && (m.score == null || m.score.h !== h || m.score.a !== a)) {
+            m.score = { h, a }; m.scoreVs = false; changed = true;
+          }
+          if (u.status && u.status !== m.status) { m.status = u.status; m.isLive = u.status === 'live'; changed = true; }
+        }
+      }
+      if (changed) this.emit();
+    } catch (e) { /* polling gagal: coba lagi siklus berikutnya */ }
+  },
+
+  /* ---------- RapidAPI football: id laga, klasemen, logo ---------- */
+  rffMatches: [],
+  rffStandings: {},          // rffLeagueId -> [baris klasemen terpetakan]
+  DEMOKEY2RFF: { epl: 7, laliga: 11, seriea: 17, bundesliga: 25, ligue1: 35, eredivisie: 57, primeira: 73, ucl: 572 },
+  async loadRff() {
+    try {
+      const d = new Date();
+      const today = d.getFullYear() + '-' + String(d.getMonth() + 1).padStart(2, '0') + '-' + String(d.getDate()).padStart(2, '0');
+      const raw = await API.rff.matchesByDate(today);
+      this.rffMatches = this.normRffMatches(raw);
+      this.mergeRffMatches();
+    } catch (e) { /* diam: SharpAPI/demo tetap jalan */ }
+  },
+  normRffMatches(rows) {
+    const cfgOf = lid => FOOTIQ_CONFIG.leagues.find(l => l.rffId === lid) || null;
+    return (rows || []).filter(m => m && m.id && m.home && m.away).map(m => {
+      const cfgL = cfgOf(m.leagueId);
+      const ended = m.statusId === 4 || /end|finish/i.test(m.status || '');
+      const sched = /schedul|pre|upcoming/i.test(m.status || '') || m.statusId === 0;
+      const status = ended ? 'finished' : sched ? 'upcoming' : 'live';
+      const hasScore = (m.home.score > -1 && m.away.score > -1) && status !== 'upcoming';
+      return {
+        id: m.id, source: 'rff', rffId: m.id, rffLeagueId: m.leagueId,
+        leagueSlug: cfgL ? cfgL.slug : null,
+        league: cfgL ? cfgL.name : ('Liga #' + m.leagueId),
+        leagueShort: cfgL ? cfgL.short : '', country: cfgL ? cfgL.country : '', flag: cfgL ? cfgL.flag : '⚽',
+        home: m.home.name, away: m.away.name,
+        rffHomeId: m.home.id, rffAwayId: m.away.id,
+        homeTeam: { name: m.home.name, logo: API.rff.teamLogoURL(m.home.id) },
+        awayTeam: { name: m.away.name, logo: API.rff.teamLogoURL(m.away.id) },
+        start: new Date(m.time).toISOString(),
+        status, isLive: status === 'live',
+        score: hasScore ? { h: m.home.score, a: m.away.score } : null,
+        bookCount: 0, marketCount: 0, demo: false,
+      };
+    });
+  },
+  mergeRffMatches() {
+    /* gabungkan berdasarkan kemiripan nama tim + jendela waktu 36 jam */
+    const norm = s => String(s || '').toLowerCase().replace(/[^a-z0-9]/g, '');
+    const win = 36 * 36e5;
+    const nameEq = (a, b) => { const x = norm(a), y = norm(b); return !x || !y ? false : x === y || x.includes(y) || y.includes(x); };
+    for (const rm of this.rffMatches) {
+      const t = new Date(rm.start).getTime();
+      const hit = this.matches.find(sm => sm.source === 'sharp' &&
+        Math.abs(new Date(sm.start).getTime() - t) < win &&
+        nameEq(sm.home, rm.home) && nameEq(sm.away, rm.away));
+      if (hit) {
+        hit.rffId = rm.rffId; hit.rffLeagueId = rm.rffLeagueId; hit.rffHomeId = rm.rffHomeId; hit.rffAwayId = rm.rffAwayId;
+        if (hit.homeTeam && !hit.homeTeam.logo) hit.homeTeam.logo = rm.homeTeam.logo;
+        if (hit.awayTeam && !hit.awayTeam.logo) hit.awayTeam.logo = rm.awayTeam.logo;
+        if (rm.score && (rm.status === 'finished' || rm.status === 'live')) {
+          hit.score = rm.score; hit.status = rm.status; hit.isLive = rm.status === 'live';
+        }
+      } else if (rm.leagueSlug && rm.status !== 'finished') {
+        /* hanya liga terkonfigurasi (utama) supaya daftar tetap relevan */
+        if (!this.matches.find(x => x.id === rm.id)) this.matches.push(rm);
+      }
+    }
+    this.emit();
+  },
+  /* klasemen: utamakan RapidAPI bila sudah termuat */
+  rffIdFor(leagueKey) {
+    if (!leagueKey) return null;
+    const cfgL = FOOTIQ_CONFIG.leagues.find(l => l.slug === leagueKey);
+    if (cfgL && cfgL.rffId) return cfgL.rffId;
+    return this.DEMOKEY2RFF[leagueKey] || null;
+  },
+  async ensureStandings(rffId) {
+    if (this.rffStandings[rffId]) return this.rffStandings[rffId];
+    try {
+      const rows = await API.rff.standings(rffId);
+      if (rows && rows.length) {
+        this.rffStandings[rffId] = this.mapRffStanding(rows, rffId);
+        this.emit();
+      }
+    } catch (e) { /* kuota/jaringan: pakai klasemen demo */ }
+    return this.rffStandings[rffId] || null;
+  },
+  mapRffStanding(rows, rffId) {
+    const cfgL = FOOTIQ_CONFIG.leagues.find(l => l.rffId === rffId);
+    const lgMeta = cfgL ? { name: cfgL.name, short: cfgL.short, flag: cfgL.flag, country: cfgL.country } : { name: 'Liga', short: '', flag: '⚽', country: '' };
+    return (rows || []).map((t, i) => {
+      const P = t.played || 0, W = t.wins || 0, D = t.draws || 0, L = t.losses || 0;
+      const Pts = W * 3 + D;
+      const ppg = P ? +(Pts / P).toFixed(2) : 0;
+      const o = {
+        id: 'rfft_' + t.id, rffTeamId: t.id, name: t.shortName || t.name, fullName: t.name,
+        league: rffId, lgMeta, pos: i + 1, P, W, D, L, Pts, ppg,
+        rating: Math.round(52 + ppg * 10),
+        color: U.strColor(t.shortName || t.name),
+        form: [], logo: API.rff.teamLogoURL(t.id),
+      };
+      return o;
+    });
   },
 
   /* ---------- pertandingan ---------- */
@@ -1927,6 +2305,9 @@ const Sources = {
 
   /* ---------- klasemen ---------- */
   standings(leagueKey) {
+    const rffId = this.rffIdFor(leagueKey);
+    const t = rffId && this.rffStandings[rffId];
+    if (t && t.length) return t;
     return DEMO.standings[leagueKey] || [];
   },
   standingsForMatch(match) {
@@ -1960,7 +2341,7 @@ const Sources = {
   modeLabel() {
     if (this.mode() === 'live') {
       const n = this.matches.length;
-      return `LIVE • ${n} pertandingan • SharpAPI`;
+      return `LIVE • ${n} pertandingan • SharpAPI + RapidAPI${API.status.flashscore.state === 'live' ? ' + Flashscore' : ''}`;
     }
     return 'Mode Demo (data contoh)';
   },
@@ -2559,63 +2940,29 @@ const StatsE = {
 window.StatsE = StatsE;
 
 
-/* ==== 10_news_engine.js ==== */
-/* ============================================================
-   FootIQ AI — 10_news_engine.js : agregasi berita
-   ============================================================ */
+/* ==== 10_news_engine.js — DIHAPUS: fitur berita bola dinonaktifkan ==== */
 'use strict';
 
 const NewsE = {
   cache: [],
   loadedAt: null,
 
-  async forMatch(match) {
-    /* berita utk kedua tim + liga */
-    const [homeNews, awayNews] = await Promise.allSettled([
-      API.newsForTeam(match.home), API.newsForTeam(match.away),
-    ]);
-    const items = [];
-    if (homeNews.status === 'fulfilled') items.push(...homeNews.value.map(n => ({ ...n, rel: match.home })));
-    if (awayNews.status === 'fulfilled') items.push(...awayNews.value.map(n => ({ ...n, rel: match.away })));
-    if (items.length) return this.dedupe(items);
-    /* fallback demo */
-    return DEMO.news.slice(0, 6).map(n => ({ ...n, rel: 'Umum', demo: true }));
-  },
+  async forMatch(match) { return []; },
+  async general(leagueName) { return []; },
 
-  async general(leagueName) {
-    const q = leagueName ? 'liga ' + leagueName : 'liga sepak bola Eropa';
-    const items = await API.newsRSS(q).catch(() => []);
-    if (items.length) return this.dedupe(items);
-    return DEMO.news.map(n => ({ ...n, demo: true }));
-  },
-
-  dedupe(list) {
-    const seen = new Set();
-    return list.filter(n => {
-      const k = (n.title || '').slice(0, 60).toLowerCase();
-      if (seen.has(k)) return false;
-      seen.add(k); return true;
-    }).slice(0, 14);
-  },
+  dedupe(list) { return []; },
 
   /* skor relevansi utk tim tertentu */
-  scoreFor(item, teamName) {
-    if (!teamName) return .5;
-    const t = teamName.toLowerCase().split(' ')[0];
-    const s = (item.title || '').toLowerCase();
-    return s.includes(t) ? 1 : s.includes(teamName.toLowerCase()) ? 1 : .4;
-  },
+  scoreFor(item, teamName) { return 0; },
 
   renderCard(n) {
-    const domain = n.url ? (() => { try { return new URL(n.url).hostname.replace('www.', ''); } catch (e) { return n.source || ''; } })() : (n.source || 'FootIQ');
     return `
       <a class="match-row" style="align-items:flex-start" href="${U.esc(n.url || '#')}" ${n.url ? 'target="_blank" rel="noopener"' : 'onclick="return false"'}>
-        <div class="time"><span style="font-size:20px">${n.cat === 'Taktik' ? '📋' : n.cat === 'Cedera' ? '🩹' : n.cat === 'Transfer' ? '🔁' : n.cat === 'Statistik' ? '📊' : '📰'}</span></div>
+        <div class="time"><span style="font-size:20px">📰</span></div>
         <div class="teams" style="text-align:left">
           <b style="font-size:13.5px;line-height:1.45;display:block">${U.esc(n.title)}</b>
-          <span class="tiny muted">${U.esc(n.rel ? 'Terkait: ' + n.rel + ' • ' : '')}${U.esc(domain)} • ${U.timeAgo(n.at)}</span>
+          <span class="tiny muted">${U.esc(n.rel ? 'Terkait: ' + n.rel + ' • ' : '')}${U.esc(n.source || 'FootIQ')}</span>
         </div>
-        ${n.demo ? '<span class="badge gray">demo</span>' : ''}
       </a>`;
   },
 };
@@ -2980,7 +3327,7 @@ const UI = {
   },
   srcNote() {
     if (Sources.mode() === 'live') {
-      return `<span class="src-note"><i class="live-dot"></i>LIVE SharpAPI • diperbarui ${Sources.lastSync ? U.timeAgo(Sources.lastSync) : 'baru saja'}</span>`;
+      return `<span class="src-note"><i class="live-dot"></i>LIVE SharpAPI + RapidAPI • diperbarui ${Sources.lastSync ? U.timeAgo(Sources.lastSync) : 'baru saja'}</span>`;
     }
     return `<span class="src-note"><i class="demo-dot"></i>Mode demo (data contoh)</span>`;
   },
@@ -3069,7 +3416,6 @@ const UI = {
     { id: 'leagues', label: 'Pusat Liga', icon: 'league' },
     { id: 'teams', label: 'Pusat Tim', icon: 'team' },
     { id: 'players', label: 'Pemain', icon: 'player' },
-    { id: 'news', label: 'Berita Bola', icon: 'news' },
     { group: 'Lainnya' },
     { id: 'chat', label: 'Chat AI', icon: 'chat' },
     { id: 'bookmarks', label: 'Tersimpan', icon: 'bookmark' },
@@ -3131,10 +3477,21 @@ const UI = {
     const scrim = document.getElementById('scrim');
     sb.classList.toggle('open');
     scrim.classList.toggle('on', sb.classList.contains('open'));
+    /* drawer terbuka di layar kecil: kunci gulir body & sembunyikan FAB agar tidak menutupi navigasi */
+    const open = sb.classList.contains('open') && window.innerWidth <= 1024;
+    document.body.classList.toggle('sidebar-open', open);
+    const fab = document.getElementById('chat-fab');
+    if (fab) fab.style.visibility = open ? 'hidden' : 'visible';
   },
   closeSidebar() {
     const sb = document.getElementById('sidebar');
-    if (window.innerWidth <= 1024) { sb.classList.remove('open'); document.getElementById('scrim').classList.remove('on'); }
+    if (window.innerWidth <= 1024) {
+      sb.classList.remove('open');
+      document.getElementById('scrim').classList.remove('on');
+      document.body.classList.remove('sidebar-open');
+      const fab = document.getElementById('chat-fab');
+      if (fab) fab.style.visibility = 'visible';
+    }
   },
 
   /* ---------- panel notifikasi ---------- */
@@ -3174,8 +3531,8 @@ const UI = {
     return `<div class="match-row" data-match="${U.esc(m.id)}" onclick="Router.go('match/${encodeURIComponent(m.id)}')">
       <div class="time"><b>${timeLabel}</b><span>${dayLabel}</span></div>
       <div class="teams">
-        <div class="team-line ${sc && sc.a > sc.h ? 'lose' : ''}">${this.crest(hT)}<span>${U.esc(m.home)}</span>${sc ? `<span class="sc ${sc.h > sc.a ? 'w' : ''}">${sc.h}</span>` : ''}</div>
-        <div class="team-line ${sc && sc.h > sc.a ? 'lose' : ''}">${this.crest(aT)}<span>${U.esc(m.away)}</span>${sc ? `<span class="sc ${sc.a > sc.h ? 'w' : ''}">${sc.a}</span>` : ''}</div>
+        <div class="team-line ${sc && sc.a > sc.h ? 'lose' : ''}">${this.crest(hT)}<span>${U.esc(m.home)}</span>${sc ? `<span class="sc ${sc.h > sc.a ? 'w' : ''}">${sc.h}</span>` : (m.scoreVs ? '<span class="sc" style="opacity:.5">-</span>' : '')}</div>
+        <div class="team-line ${sc && sc.h > sc.a ? 'lose' : ''}">${this.crest(aT)}<span>${U.esc(m.away)}</span>${sc ? `<span class="sc ${sc.a > sc.h ? 'w' : ''}">${sc.a}</span>` : (m.scoreVs ? '<span class="sc" style="opacity:.5">-</span>' : '')}</div>
       </div>
       <div class="meta">
         <span class="league">${m.flag || '⚽'} ${U.esc(m.leagueShort || m.league)}</span>
@@ -3293,7 +3650,14 @@ const ChatCtl = {
         ];
         const out = await API.llm(msgs);
         if (out) return out;
-      } catch (e) { /* lanjut fallback lokal */ }
+      } catch (e) {
+        /* simpan penyebab agar UI/ pengaturan bisa menampilkan kenapa Gemini belum aktif */
+        try {
+          const st = API.status.llm;
+          st.state = 'error';
+          st.lastError = (e && e.message) || 'gagal tak diketahui';
+        } catch (_) {}
+      }
     }
     return this.localReply(userText);
   },
@@ -3572,6 +3936,7 @@ Views.onboarding = () => {
     { title: 'Siap menjadi petaruh cerdas', icon: 'check', body: `
       <div class="explain"><b>Ringkasan pengaturan:</b><ul>
         <li>Data odds real-time dari SharpAPI (87+ sportsbook)</li>
+        <li>Klasemen real, H2H & statistik laga via RapidAPI</li>
         <li>Engine AI: 18 pasar taruhan + Confidence Index</li>
         <li>Rekomendasi hanya di atas ambang keyakinan 62%</li>
         <li>Bertaruh bertanggung jawab — analisis bukan jaminan</li></ul></div>` },
@@ -3665,7 +4030,11 @@ Views.auth = () => {
     if (!/.+@.+\..+/.test(email) || pass.length < 6) { UI.toast('Isi email valid dan kata sandi minimal 6 karakter', 'warn', 'Periksa formulir'); return; }
     btn.disabled = true; btn.textContent = 'Memproses…';
     try {
-      if (mode === 'signup') { await SB.signUp(email, pass); UI.toast('Akun dibuat. Silakan masuk.', 'success', 'Registrasi'); mode = 'signin'; btn.textContent = 'Masuk'; return; }
+      if (mode === 'signup') {
+        await SB.signUp(email, pass);
+        UI.toast('Akun dibuat. Tautan konfirmasi dikirim ke email Anda — klik dulu sebelum masuk.', 'success', 'Registrasi');
+        mode = 'signin'; btn.textContent = 'Masuk'; return;
+      }
       await SB.signIn(email, pass);
       SB._persistSession();
       const remote = await SB.pullBookmarks();
@@ -3812,53 +4181,12 @@ Views.dlCSV = function (filename, rows, headers) {
   UI.toast(rows.length + ' baris diekspor ke ' + filename, 'success', 'Ekspor CSV');
 };
 
-/* ---------- peta kota untuk cuaca pertandingan ---------- */
-Views.CITY_COORDS = {
-  london: [51.51, -0.13], manchester: [53.48, -2.24], liverpool: [53.41, -2.98], newcastle: [54.98, -1.61],
-  birmingham: [52.49, -1.89], brighton: [50.82, -0.14], wolverhampton: [52.59, -2.13], ipswich: [52.06, 1.15],
-  madrid: [40.42, -3.70], barcelona: [41.39, 2.17], girona: [41.98, 2.82], bilbao: [43.26, -2.93],
-  'san sebastian': [43.32, -1.98], seville: [37.39, -5.98], valencia: [39.47, -0.38], villarreal: [39.94, -0.1],
-  vigo: [42.24, -8.72], milan: [45.46, 9.19], turin: [45.07, 7.69], naples: [40.85, 14.27], bergamo: [45.7, 9.67],
-  rome: [41.9, 12.5], florence: [43.77, 11.26], bologna: [44.49, 11.34], munich: [48.14, 11.58], dortmund: [51.51, 7.46],
-  leverkusen: [51.03, 6.98], leipzig: [51.34, 12.37], frankfurt: [50.11, 8.68], stuttgart: [48.78, 9.18],
-  bremen: [53.08, 8.8], wolfsburg: [52.42, 10.79], mainz: [49.99, 8.27], augsburg: [48.37, 10.9], berlin: [52.52, 13.4],
-  sinsheim: [49.25, 8.88], paris: [48.86, 2.35], marseille: [43.3, 5.37], monaco: [43.73, 7.42], lille: [50.63, 3.06],
-  lyon: [45.76, 4.84], nice: [43.7, 7.27], lens: [50.43, 2.83], amsterdam: [52.37, 4.9], eindhoven: [51.44, 5.47],
-  rotterdam: [51.92, 4.48], lisbon: [38.72, -9.14], porto: [41.15, -8.61], braga: [41.55, -8.42],
-};
-Views.CITY_KEYS = [
-  ['arsenal', 'london'], ['chelsea', 'london'], ['tottenham', 'london'], ['west ham', 'london'], ['fulham', 'london'],
-  ['crystal palace', 'london'], ['brentford', 'london'], ['manchester', 'manchester'], ['liverpool', 'liverpool'],
-  ['everton', 'liverpool'], ['newcastle', 'newcastle'], ['aston', 'birmingham'], ['brighton', 'brighton'],
-  ['wolverhampton', 'wolverhampton'], ['wolves', 'wolverhampton'], ['ipswich', 'ipswich'], ['real madrid', 'madrid'],
-  ['atletico', 'madrid'], ['getafe', 'madrid'], ['rayo', 'madrid'], ['leganes', 'madrid'], ['barcelona', 'barcelona'],
-  ['espanyol', 'barcelona'], ['girona', 'girona'], ['bilbao', 'bilbao'], ['real sociedad', 'san sebastian'],
-  ['sevilla', 'seville'], ['betis', 'seville'], ['valencia', 'valencia'], ['villarreal', 'villarreal'], ['celta', 'vigo'],
-  ['inter', 'milan'], ['milan', 'milan'], ['juventus', 'turin'], ['torino', 'turin'], ['napoli', 'naples'],
-  ['atalanta', 'bergamo'], ['roma', 'rome'], ['lazio', 'rome'], ['fiorentina', 'florence'], ['bologna', 'bologna'],
-  ['bayern', 'munich'], ['dortmund', 'dortmund'], ['leverkusen', 'leverkusen'], ['leipzig', 'leipzig'],
-  ['frankfurt', 'frankfurt'], ['stuttgart', 'stuttgart'], ['bremen', 'bremen'], ['wolfsburg', 'wolfsburg'],
-  ['mainz', 'mainz'], ['augsburg', 'augsburg'], ['union berlin', 'berlin'], ['hertha', 'berlin'], ['hoffenheim', 'sinsheim'],
-  ['paris', 'paris'], ['marseille', 'marseille'], ['monaco', 'monaco'], ['lille', 'lille'], ['lyon', 'lyon'],
-  ['nice', 'nice'], ['lens', 'lens'], ['ajax', 'amsterdam'], ['psv', 'eindhoven'], ['feyenoord', 'rotterdam'],
-  ['benfica', 'lisbon'], ['sporting', 'lisbon'], ['porto', 'porto'], ['braga', 'braga'],
-];
-Views.cityFor = function (teamName) {
-  const s = String(teamName || '').toLowerCase();
-  for (const [k, c] of this.CITY_KEYS) if (s.includes(k)) return { city: c, coords: this.CITY_COORDS[c] };
-  return null;
-};
-Views.WMO = {
-  0: 'Cerah', 1: 'Sebagian cerah', 2: 'Berawan sebagian', 3: 'Berawan tebal', 45: 'Berkabut', 48: 'Kabut beku',
-  51: 'Gerimis ringan', 53: 'Gerimis', 55: 'Gerimis lebat', 61: 'Hujan ringan', 63: 'Hujan sedang', 65: 'Hujan lebat',
-  71: 'Salju ringan', 73: 'Salju', 75: 'Salju lebat', 80: 'Hujan lokal', 81: 'Hujan lokal deras', 82: 'Hujan sangat deras',
-  95: 'Badai petir', 96: 'Badai + hujan es', 99: 'Badai hebat',
-};
+/* ---------- peta kota & kode cuaca: DIHAPUS (fitur cuaca dinonaktifkan) ---------- */
 
 /* ================================================================
    DAFTAR PERTANDINGAN
    ================================================================ */
-Views._mf = { league: 'all', status: 'upcoming', q: '', limit: 60 };
+Views._mf = { league: 'top', status: 'upcoming', q: '', limit: 60 };
 
 Views.matches = function () {
   const page = document.getElementById('page');
@@ -3870,14 +4198,23 @@ Views.matches = function () {
   else if (f.status === 'finished') list = Sources.finished();
   else { list = Sources.upcoming(); if (!list.length) list = DEMO.fixtures.slice(); }
 
-  if (f.league !== 'all') {
+  /* default 'top': hanya liga utama + laga sumber cloud (Flashscore/RapidAPI),
+     liga-liga kecil tetap bisa dilihat lewat chip "Semua Liga" */
+  if (f.league === 'top') {
+    const lgNames = leagues.map(l => l.name.toLowerCase());
+    const lgShort = leagues.map(l => l.short);
+    list = list.filter(m => m.source === 'fs' || m.source === 'rff' ||
+      lgNames.includes(String(m.league || '').toLowerCase()) ||
+      lgShort.includes(m.leagueShort));
+  }
+
+  if (f.league !== 'all' && f.league !== 'top') {
     const cfg = FOOTIQ_CONFIG.leagues.find(l => l.slug === f.league);
-    const names = [cfg.name].concat(cfg.alt ? [] : []);
-    list = list.filter(m =>
+    if (cfg) list = list.filter(m =>
       m.leagueSlug === f.league ||
-      (cfg && m.league === cfg.name) ||
-      (cfg && m.leagueShort === cfg.short) ||
-      (cfg && String(m.league || '').toLowerCase().includes(cfg.name.toLowerCase())));
+      m.league === cfg.name ||
+      m.leagueShort === cfg.short ||
+      String(m.league || '').toLowerCase().includes(cfg.name.toLowerCase()));
   }
   if (f.q) { const q = f.q.toLowerCase(); list = list.filter(m => (m.home + ' ' + m.away + ' ' + m.league).toLowerCase().includes(q)); }
   list = f.status === 'finished' ? U.sortBy(list, 'start') : U.sortBy(list, 'start');
@@ -3889,8 +4226,9 @@ Views.matches = function () {
   });
 
   page.innerHTML = `
-    ${UI.pageHead('Jadwal Pertandingan', 'Semua laga dari liga top Eropa — filter, simpan, dan analisis dalam satu tempat.', UI.srcNote())}
+    ${UI.pageHead('Jadwal Pertandingan', 'Laga liga top Eropa + sumber cloud Flashscore — filter, simpan, dan analisis dalam satu tempat.', UI.srcNote())}
     <div class="pill-row" style="margin-bottom:12px">
+      <span class="chip ${f.league === 'top' ? 'on' : ''}" data-lg="top">⭐ Liga Utama</span>
       <span class="chip ${f.league === 'all' ? 'on' : ''}" data-lg="all">⚽ Semua Liga</span>
       ${leagues.map(l => `<span class="chip ${f.league === l.slug ? 'on' : ''}" data-lg="${l.slug}">${l.flag} ${l.name}</span>`).join('')}
     </div>
@@ -3991,8 +4329,7 @@ Views.match = async function (params) {
       <div class="tab ${this._mtab === 'analisis' ? 'on' : ''}" data-t="analisis">${UI.icon('brain', 15)} Analisis AI</div>
       <div class="tab ${this._mtab === 'pasar' ? 'on' : ''}" data-t="pasar">${UI.icon('odds', 15)} 18 Pasar</div>
       <div class="tab ${this._mtab === 'odds' ? 'on' : ''}" data-t="odds">${UI.icon('odds', 15)} Odds Bandar</div>
-      <div class="tab ${this._mtab === 'h2h' ? 'on' : ''}" data-t="h2h">${UI.icon('team', 15)} H2H & Form</div>
-      <div class="tab ${this._mtab === 'berita' ? 'on' : ''}" data-t="berita">${UI.icon('news', 15)} Berita</div>
+      <div class="tab ${this._mtab === 'h2h' ? 'on' : ''}" data-t="h2h">${UI.icon('team', 15)} H2H & Statistik</div>
     </div>
 
     <div id="mt-analisis" style="display:${this._mtab === 'analisis' ? 'block' : 'none'}">
@@ -4045,9 +4382,10 @@ Views.match = async function (params) {
           <div class="card-title">${UI.icon('sim', 18)} Skor Paling Mungkin</div>
           ${Charts.hbars(pred.markets.cs.top.slice(0, 6).map((c, i) => ({ label: c.s, value: +(c.p * 100).toFixed(1), color: i === 0 ? 'var(--accent)' : 'var(--accent2)' })), { suffix: '%' })}
         </div>
-        <div class="card" id="md-weather">
-          <div class="card-title">${UI.icon('weather', 18)} Cuaca Kota Pertandingan</div>
-          <p class="tiny muted">Memuat…</p>
+        <div class="card">
+          <div class="card-title">${UI.icon('chart', 18)} Probabilitas Total Gol</div>
+          ${Charts.hbars([0,1,2,3,4,5].map(g => ({ label: g + ' gol', value: +(100 * Math.exp(-pred.lh - pred.la) * Math.pow(pred.lh + pred.la, g) / (function f(n){ return n<=1 ? 1 : n*f(n-1); })(g)).toFixed(1), color: g === 2 ? 'var(--accent2)' : 'var(--accent)' })), { suffix: '%' })}
+          <p class="tiny muted">Total gol harapan model (xG): ${U.esc(pred.lh.toFixed(2))} + ${U.esc(pred.la.toFixed(2))} = ${U.esc((pred.lh + pred.la).toFixed(2))}.</p>
         </div>
       </div>
     </div>
@@ -4081,25 +4419,22 @@ Views.match = async function (params) {
 
     <div id="mt-h2h" style="display:${this._mtab === 'h2h' ? 'block' : 'none'}">
       <div id="mt-h2h-body">${UI.skeleton(3)}</div>
-    </div>
-
-    <div id="mt-berita" style="display:${this._mtab === 'berita' ? 'block' : 'none'}">
-      <div id="mt-news-body">${UI.skeleton(3)}</div>
     </div>`;
 
   /* ---------- interaksi tab ---------- */
   U.$$('.tabs .tab').forEach(t => t.addEventListener('click', () => {
     this._mtab = t.dataset.t;
     U.$$('.tabs .tab').forEach(x => x.classList.toggle('on', x === t));
-    ['analisis', 'pasar', 'odds', 'h2h', 'berita'].forEach(k =>
+    ['analisis', 'pasar', 'odds', 'h2h'].forEach(k =>
       document.getElementById('mt-' + k).style.display = k === t.dataset.t ? 'block' : 'none');
     if (t.dataset.t === 'odds' && !this._oddsLoaded) { this._oddsLoaded = true; loadBooks(); }
     if (t.dataset.t === 'h2h' && !this._h2hLoaded) { this._h2hLoaded = true; renderH2H(); }
-    if (t.dataset.t === 'berita' && !this._newsLoaded) { this._newsLoaded = true; loadNews(); }
   }));
   this._oddsLoaded = this._mtab === 'odds';
   this._h2hLoaded = this._mtab === 'h2h';
-  this._newsLoaded = this._mtab === 'berita';
+  /* tab Berita dihapus: jaga-jaga state lama 'berita' dari sesi sebelumnya */
+  if (this._mtab === 'berita') { this._mtab = 'analisis'; }
+  this._newsLoaded = false;
 
   /* ---------- aksi ---------- */
   document.getElementById('md-save').addEventListener('click', () => {
@@ -4179,23 +4514,7 @@ Views.match = async function (params) {
         </tbody></table>`;
   } catch (e) { /* abaikan */ }
 
-  /* ---------- cuaca ---------- */
-  (async () => {
-    const box = document.getElementById('md-weather');
-    if (!box) return;
-    const city = this.cityFor(m.home);
-    if (!city) { box.innerHTML = '<div class="card-title">' + UI.icon('weather', 18) + ' Cuaca Kota Pertandingan</div><p class="tiny muted">Lokasi stadion tidak terpetakan untuk laga ini.</p>'; return; }
-    const w = await API.weather(city.coords[0], city.coords[1]);
-    if (!w) { box.innerHTML = '<div class="card-title">' + UI.icon('weather', 18) + ' Cuaca Kota Pertandingan</div><p class="tiny muted">Data cuaca ' + U.esc(city.city) + ' belum tersedia (offline?).</p>'; return; }
-    const rain = (w.weather_code >= 51);
-    box.innerHTML = `<div class="card-title">${UI.icon('weather', 18)} Cuaca: ${U.esc(city.city)}</div>
-      <div style="display:flex;align-items:center;gap:16px">
-        <div style="font-size:38px;font-weight:900;line-height:1">${Math.round(w.temperature_2m)}°C</div>
-        <div><b>${U.esc(Views.WMO[w.weather_code] || 'Kondisi ' + w.weather_code)}</b><br>
-        <span class="tiny muted">Angin ${Math.round(w.wind_speed_10m)} km/j • kelembapan ${w.relative_humidity_2m}% • presipitasi ${w.precipitation || 0} mm</span></div>
-      </div>
-      ${rain ? '<p class="tiny" style="margin-top:10px;color:var(--gold)">Hujan terdeteksi — simulasi menekan estimasi gol ±8% (aktifkan di Simulator).</p>' : ''}`;
-  })();
+  /* ---------- cuaca: dihapus (fitur dinonaktifkan) ---------- */
 
   /* ---------- odds per book ---------- */
   const loadBooks = async () => {
@@ -4212,10 +4531,96 @@ Views.match = async function (params) {
   if (rf) rf.addEventListener('click', async () => { rf.disabled = true; await loadBooks(); rf.disabled = false; });
   if (this._oddsLoaded) loadBooks();
 
+  /* ---------- H2H & statistik real via RapidAPI ---------- */
+  const renderRffH2H = async (box) => {
+    box.innerHTML = UI.skeleton(3);
+    try {
+      const wantStats = m.status === 'finished' || m.isLive;
+      const [matches, stats] = await Promise.all([
+        API.rff.h2h(m.rffId).catch(() => []),
+        wantStats ? API.rff.matchStats(m.rffId).catch(() => []) : Promise.resolve([]),
+      ]);
+      const norm = s => String(s || '').toLowerCase().replace(/[^a-z0-9]/g, '');
+      const done = (matches || []).filter(x => x.status && x.status.scoreStr && x.status.scoreStr[0] > -1)
+        .sort((a, b) => new Date((b.time || {}).utcTime || 0) - new Date((a.time || {}).utcTime || 0)).slice(0, 8);
+      let aw = 0, bw = 0, dr = 0;
+      done.forEach(x => {
+        const aHome = norm(x.home.name).includes(norm(m.home)) || norm(m.home).includes(norm(x.home.name));
+        const my = aHome ? x.status.scoreStr[0] : x.status.scoreStr[1];
+        const opp = aHome ? x.status.scoreStr[1] : x.status.scoreStr[0];
+        if (my > opp) aw++; else if (my < opp) bw++; else dr++;
+      });
+      /* statistik laga: kompetitorId -> sisi */
+      const hId = m.rffHomeId || (m.homeTeam || {}).id, aId = m.rffAwayId || (m.awayTeam || {}).id;
+      const major = (stats || []).filter(s => s.isMajor || s.isTop).slice(0, 10);
+      const seen = new Set();
+      const statRows = [];
+      for (const s of major) {
+        if (seen.has(s.id + ':' + s.competitorId)) continue;
+        const other = (stats || []).find(o => o.id === s.id && o.competitorId !== s.competitorId);
+        if (s.competitorId !== hId && s.competitorId !== aId) continue;
+        seen.add(s.id + ':' + s.competitorId);
+        if (other) seen.add(other.id + ':' + other.competitorId);
+        statRows.push({ name: s.name, hv: s.competitorId === hId ? s.value : (other ? other.value : null), av: s.competitorId === aId ? s.value : (other ? other.value : null) });
+        if (statRows.length >= 10) break;
+      }
+      box.innerHTML = `
+      <div class="grid g2">
+        <div class="card">
+          <div class="card-title">${UI.icon('team', 18)} Head-to-Head (RapidAPI)</div>
+          ${done.length ? `
+            <div style="display:flex;justify-content:space-between;margin-bottom:10px;font-weight:800">
+              <span style="color:var(--accent)">${U.esc(m.home)}: ${aw}</span>
+              <span class="muted">Seri: ${dr}</span>
+              <span style="color:var(--accent2)">${U.esc(m.away)}: ${bw}</span>
+            </div>
+            ${done.map(r => `
+              <div class="match-row" style="padding:10px 12px;margin-bottom:7px">
+                <div class="teams" style="flex:1">
+                  <div class="team-line"><span>${U.esc(r.home.name)}</span><span class="sc ${r.status.scoreStr[0] > r.status.scoreStr[1] ? 'w' : ''}" style="margin-left:auto">${r.status.scoreStr[0]}</span></div>
+                  <div class="team-line"><span>${U.esc(r.away.name)}</span><span class="sc ${r.status.scoreStr[1] > r.status.scoreStr[0] ? 'w' : ''}" style="margin-left:auto">${r.status.scoreStr[1]}</span></div>
+                </div>
+                <div class="meta"><span class="tiny muted">${U.fmtShort(r.time.utcTime)} • ${U.esc((r.league || {}).name || '')}</span></div>
+              </div>`).join('')}`
+          : `<p class="tiny muted">Tidak ada riwayat pertemuan pada sumber data.</p>`}
+        </div>
+        <div class="card">
+          <div class="card-title">${UI.icon('chart', 18)} Statistik Laga</div>
+          ${statRows.length ? statRows.map(r => {
+            const hv = parseFloat(String(r.hv).replace('%', '')) || 0;
+            const av = parseFloat(String(r.av).replace('%', '')) || 0;
+            const tot = hv + av || 1;
+            return `<div style="margin:10px 0">
+              <div style="display:flex;justify-content:space-between;font-size:12.5px">
+                <b class="mono">${U.esc(String(r.hv ?? '-'))}</b>
+                <span class="tiny muted" style="font-weight:700">${U.esc(r.name)}</span>
+                <b class="mono">${U.esc(String(r.av ?? '-'))}</b>
+              </div>
+              <div style="display:flex;height:6px;border-radius:4px;overflow:hidden;margin-top:4px">
+                <div style="width:${(hv / tot) * 100}%;background:var(--accent)"></div>
+                <div style="flex:1;background:var(--accent2)"></div>
+              </div>
+            </div>`;
+          }).join('') + '<p class="tiny muted" style="margin-top:8px">Kiri = ' + U.esc(m.home) + ' • kanan = ' + U.esc(m.away) + '.</p>'
+          : `<p class="tiny muted">Statistik laga tersedia setelah pertandingan dimulai/diakhiri (sumber RapidAPI).</p>`}
+        </div>
+      </div>`;
+    } catch (e) {
+      const h2h = StatsE.h2h(m.home, m.away);
+      box.innerHTML = '<p class="tiny muted" style="margin-bottom:10px">H2H real tidak tersedia (' + U.esc(e.message) + ') — menampilkan data demo.</p>' +
+        (h2h.list.length ? h2h.list.map(r => `<div class="match-row" style="padding:10px 12px;margin-bottom:7px">
+          <div class="teams" style="flex:1">
+            <div class="team-line"><span>${U.esc(r.home)}</span><span class="sc ${r.score.h > r.score.a ? 'w' : ''}" style="margin-left:auto">${r.score.h}</span></div>
+            <div class="team-line"><span>${U.esc(r.away)}</span><span class="sc ${r.score.a > r.score.h ? 'w' : ''}" style="margin-left:auto">${r.score.a}</span></div>
+          </div></div>`).join('') : '<p class="tiny muted">Belum ada riwayat.</p>');
+    }
+  };
+
   /* ---------- h2h ---------- */
   const renderH2H = () => {
     const box = document.getElementById('mt-h2h-body');
     if (!box) return;
+    if (m.rffId) { renderRffH2H(box); return; }
     const h2h = StatsE.h2h(m.home, m.away);
     const formH = StatsE.formOf(m.home, 5), formA = StatsE.formOf(m.away, 5);
     box.innerHTML = `
@@ -4252,16 +4657,7 @@ Views.match = async function (params) {
   };
   if (this._h2hLoaded) renderH2H();
 
-  /* ---------- berita ---------- */
-  const loadNews = async () => {
-    const box = document.getElementById('mt-news-body');
-    if (!box) return;
-    const items = await NewsE.forMatch(m);
-    box.innerHTML = items.length
-      ? `<div style="display:grid;gap:10px">${items.map(n => NewsE.renderCard(n)).join('')}</div>`
-      : UI.empty('news', 'Belum ada berita', 'Berita untuk kedua tim akan muncul saat tersedia.');
-  };
-  if (this._newsLoaded) loadNews();
+  /* ---------- berita: dihapus ---------- */
 };
 
 /* ---------- tabel odds per sportsbook ---------- */
@@ -4575,7 +4971,7 @@ Views.parlay = function () {
             <span class="tiny muted">Syarat:</span>
             <span class="chip ${cfg.needEv ? 'on' : ''}" id="pl-ev">Hanya pilihan +EV</span>
           </div>
-          <div style="display:flex;gap:10px;margin-top:16px">
+          <div style="display:flex;gap:10px;margin-top:16px" id="pl-actions">
             <button class="btn btn-primary" id="pl-build">${UI.icon('brain', 15)} Bangun Akumulator</button>
             <button class="btn btn-ghost" id="pl-clear">${UI.icon('trash', 15)} Kosongkan</button>
           </div>
@@ -4723,7 +5119,7 @@ Views.demoKeyFor = function (leagueName) {
   const hit = Object.entries(DEMO.leagues).find(([, l]) => n.includes(l.name.toLowerCase()) || l.name.toLowerCase().includes(n));
   return hit ? hit[0] : null;
 };
-Views.allTeams = function () { return Object.values(DEMO.standings).flat(); };
+Views.allTeams = function () { return Object.values(DEMO.standings).flat().concat(Object.values(Sources.rffStandings || {}).flat()); };
 
 /* ================================================================
    PUSAT LIGA
@@ -4761,11 +5157,14 @@ Views.leagues = function () {
    ================================================================ */
 Views._lt = 'klasemen';
 
-Views.leagueDetail = function (params) {
+Views.leagueDetail = async function (params) {
   const page = document.getElementById('page');
   const idRaw = decodeURIComponent(params.id);
   const dk = DEMO.leagues[idRaw] ? idRaw : this.demoKeyFor(idRaw.replace(/_/g, ' ')) || this.demoKeyFor(FOOTIQ_CONFIG.leagues.find(l => l.slug === idRaw && l.name) ? FOOTIQ_CONFIG.leagues.find(l => l.slug === idRaw).name : idRaw);
   const cfgL = FOOTIQ_CONFIG.leagues.find(l => l.slug === idRaw);
+  /* klasemen real via RapidAPI (on-demand, cache 7 hari) */
+  const rffId = (cfgL && cfgL.rffId) || Sources.rffIdFor(dk || idRaw);
+  if (rffId && !Sources.rffStandings[rffId]) await Sources.ensureStandings(rffId);
   if (!dk && !cfgL) { page.innerHTML = UI.errorPage('Liga tidak dikenal'); return; }
   const lgName = dk ? DEMO.leagues[dk].name : cfgL.name;
   const lgCountry = dk ? DEMO.leagues[dk].country : (cfgL ? cfgL.country : 'Eropa');
@@ -4791,13 +5190,13 @@ Views.leagueDetail = function (params) {
         <tbody>${table.map(t => `<tr class="clickable" onclick="Router.go('team/${encodeURIComponent(t.id)}')">
           <td><span class="pos ${t.pos <= 4 ? 'q1' : t.pos <= 8 ? 'q2' : t.pos <= 12 ? 'q3' : 'q4'}">${t.pos}</span></td>
           <td><b>${UI.crest(t, 20)} ${U.esc(t.name)}</b></td>
-          <td>${t.P}</td><td>${t.W}</td><td>${t.D}</td><td>${t.L}</td><td>${t.GF}</td><td>${t.GA}</td>
-          <td style="color:${t.GD > 0 ? 'var(--win)' : t.GD < 0 ? 'var(--lose)' : 'var(--muted)'}">${t.GD > 0 ? '+' : ''}${t.GD}</td>
+          <td>${t.P}</td><td>${t.W}</td><td>${t.D}</td><td>${t.L}</td><td>${t.GF ?? '-'}</td><td>${t.GA ?? '-'}</td>
+          <td style="color:${t.GD > 0 ? 'var(--win)' : t.GD < 0 ? 'var(--lose)' : 'var(--muted)'}">${t.GD == null ? '-' : (t.GD > 0 ? '+' : '') + t.GD}</td>
           <td class="num"><b>${t.Pts}</b></td><td class="num muted">${t.ppg}</td>
           <td>${UI.formDots(t.form)}</td></tr>`).join('')}</tbody>
       </table></div>
       <p class="tiny muted" style="margin-top:10px">Klik tim untuk profil lengkap. PPG = poin per laga.</p>`
-      : UI.empty('league', 'Klasemen belum tersedia', 'Liga ini bersumber dari jadwal live; klasemen demo tersedia untuk 8 liga utama.')}
+      : UI.empty('league', 'Klasemen belum tersedia', 'Klasemen real dimuat via RapidAPI saat halaman ini dibuka (kuota gratis 100 req/bulan, cache 7 hari). Bila kuota habis, klasemen demo 8 liga utama dipakai.')}
     </div>
     <div id="lt-jadwal" style="display:${this._lt === 'jadwal' ? 'block' : 'none'}">
       ${fixtures.length ? `<div style="display:grid;gap:10px">${fixtures.map(m => UI.matchRow(m, { bookmark: true })).join('')}</div>`
@@ -4848,7 +5247,7 @@ Views.teams = function () {
       ${teams.map(t => `<div class="card hoverable" style="cursor:pointer;text-align:center" data-team="${t.id}">
         ${UI.crest(t, 44)}
         <b style="display:block;margin-top:10px;font-size:14px">${U.esc(t.name)}</b>
-        <span class="tiny muted">${DEMO.leagues[t.league].flag} ${DEMO.leagues[t.league].short} • posisi ${t.pos}</span>
+        <span class="tiny muted">${(DEMO.leagues[t.league] || t.lgMeta || { flag: '⚽', short: '' }).flag} ${(DEMO.leagues[t.league] || t.lgMeta || { short: '' }).short} • posisi ${t.pos}</span>
         <div style="display:flex;justify-content:center;margin-top:10px">${UI.formDots(t.form)}</div>
         <div class="pill-row" style="justify-content:center;margin-top:10px">
           <span class="badge green">${t.Pts} poin</span>
@@ -4870,7 +5269,7 @@ Views.teamDetail = async function (params) {
   const id = decodeURIComponent(params.id);
   let team = this.allTeams().find(t => t.id === id) || DEMO.teamByName(id.replace(/-/g, ' '));
   if (!team) { page.innerHTML = UI.errorPage('Tim tidak ditemukan', 'Profil tim hanya tersedia untuk tim pada 8 liga utama dataset.', 'teams'); return; }
-  const lg = DEMO.leagues[team.league];
+  const lg = DEMO.leagues[team.league] || team.lgMeta || { flag: '⚽', name: 'Liga', short: '' };
   const stats = {
     ppg: +(team.Pts / team.P).toFixed(2), gpg: +(team.GF / team.P).toFixed(2),
     gapg: +(team.GA / team.P).toFixed(2),
@@ -4879,7 +5278,7 @@ Views.teamDetail = async function (params) {
   const streaks = StatsE.streaks(team.name);
   const players = DEMO.players.filter(p => p.team === team.name);
   const next = Sources.allUpcomingFallback().filter(m => m.home === team.name || m.away === team.name).slice(0, 4);
-  const radar = StatsE.radarMetrics({ ...stats, gd: team.GD, form: streaks.form });
+  const radar = StatsE.radarMetrics({ ...stats, gd: team.GD ?? 0, form: streaks.form });
 
   page.innerHTML = `
     <span class="back-link" onclick="Router.go('teams')">${UI.icon('back', 15)} Pusat Tim</span>
@@ -4906,7 +5305,7 @@ Views.teamDetail = async function (params) {
       <div class="kpi"><div class="ico green">${UI.icon('chart', 20)}</div><div><b>${stats.ppg}</b><span>poin per laga</span></div></div>
       <div class="kpi"><div class="ico blue">${UI.icon('ball', 20)}</div><div><b>${stats.gpg}</b><span>gol per laga</span></div></div>
       <div class="kpi"><div class="ico gold">${UI.icon('shield', 20)}</div><div><b>${stats.gapg}</b><span>gol kebobolan/laga</span></div></div>
-      <div class="kpi"><div class="ico red">${UI.icon('trend', 20)}</div><div><b>${team.GD > 0 ? '+' : ''}${team.GD}</b><span>selisih gol</span></div></div>
+      <div class="kpi"><div class="ico red">${UI.icon('trend', 20)}</div><div><b>${team.GD == null ? '-' : (team.GD > 0 ? '+' : '') + team.GD}</b><span>selisih gol</span></div></div>
     </div>
 
     <div class="grid g2" style="margin-top:18px">
@@ -4942,18 +5341,11 @@ Views.teamDetail = async function (params) {
         </div>
       </div>`).join('')}</div>` : ''}
 
-    <div class="sec-head"><h2>${UI.icon('news', 19)} Berita ${U.esc(team.name)}</h2></div>
-    <div id="team-news" style="display:grid;gap:10px">${UI.skeleton(3)}</div>
     <div style="margin-top:20px;display:flex;gap:10px;flex-wrap:wrap">
       <button class="btn btn-accent" onclick="Router.go('compare?a=${encodeURIComponent(team.id)}')">${UI.icon('compare', 15)} Bandingkan dengan tim lain</button>
     </div>`;
 
-  (async () => {
-    const box = document.getElementById('team-news');
-    const items = await API.newsForTeam(team.name).catch(() => []);
-    box.innerHTML = items.length ? items.map(n => NewsE.renderCard({ ...n, rel: team.name })).join('')
-      : '<p class="tiny muted">Berita tim belum tersedia saat ini.</p>';
-  })();
+  /* seksi Berita tim dihapus (fitur berita dinonaktifkan) */
 };
 
 /* ================================================================
@@ -5067,32 +5459,14 @@ Views.playerDetail = function (params) {
 };
 
 /* ================================================================
-   BERITA
+   BERITA — DIHAPUS: fitur berita bola dinonaktifkan permintaan pengguna
    ================================================================ */
 Views._nq = '';
 
 Views.news = function () {
+  /* rute /news sudah tidak terdaftar; jaga-jaga bila hash lama dibuka */
   const page = document.getElementById('page');
-  const q = this._nq;
-  page.innerHTML = `
-    ${UI.pageHead('Berita Bola', 'Agregasi berita sepak bola terkini dari Google News (Bahasa Indonesia).')}
-    <div class="pill-row" style="margin-bottom:16px">
-      <span class="chip ${q === '' ? 'on' : ''}" data-nq="">Umum</span>
-      ${['Premier League', 'La Liga', 'Serie A', 'Bundesliga', 'Ligue 1', 'Champions League'].map(l =>
-        `<span class="chip ${q === l ? 'on' : ''}" data-nq="${l}">${l}</span>`).join('')}
-    </div>
-    <div id="news-list">${UI.skeleton(5)}</div>`;
-
-  U.$$('.chip[data-nq]').forEach(c => c.addEventListener('click', () => { Views._nq = c.dataset.nq; Views.news(); }));
-
-  (async () => {
-    const box = document.getElementById('news-list');
-    if (!box) return;
-    const items = await NewsE.general(q || null);
-    box.innerHTML = items.length
-      ? `<div style="display:grid;gap:10px">${items.map(n => NewsE.renderCard(n)).join('')}</div>`
-      : UI.empty('news', 'Berita belum termuat', 'Coba periksa koneksi — Google News diambil via proxy publik.');
-  })();
+  page.innerHTML = UI.empty('news', 'Fitur berita bola dinonaktifkan', 'Menu Berita Bola telah dihapus dari aplikasi ini.');
 };
 
 
@@ -5789,9 +6163,12 @@ Views.settings = function () {
           st.sharp.state === 'live' ? `Aktif • 87+ sportsbook • sisa kuota ${st.sharp.remaining !== null ? st.sharp.remaining : '~'}/12 req per menit` : st.sharp.state === 'error' ? 'Gangguan: ' + (st.sharp.lastError || 'tidak diketahui') : 'Menunggu koneksi pertama…',
           st.sharp.state === 'live' ? 'LIVE' : st.sharp.state === 'error' ? 'ERROR' : 'SIAP', st.sharp.state === 'live' ? '' : '')}
         ${srcRow(st.sportsdb.state === 'live' ? 'ok' : 'demo', 'TheSportsDB', 'Badge & data tim liga top Eropa', st.sportsdb.state === 'live' ? 'LIVE' : 'CADANGAN')}
-        ${srcRow(st.news.state === 'live' ? 'ok' : 'demo', 'Google News', 'Berita bola terkini (Bahasa Indonesia)', st.news.state === 'live' ? 'LIVE' : 'CADANGAN')}
-        ${srcRow(st.weather.state === 'live' ? 'ok' : 'demo', 'Open-Meteo', 'Cuaca kota pertandingan', st.weather.state === 'live' ? 'LIVE' : 'SIAP')}
-        ${srcRow('off', 'API-Football', 'Statistik mendalam (klasemen real, lineup) — opsional', 'NONAKTIF')}
+        ${srcRow(st.football.state === 'live' ? 'ok' : 'demo', 'RapidAPI Football', st.football.state === 'live' ? 'Klasemen real, H2H & statistik laga • sisa kuota ' + API.rff.remaining() + '/' + FOOTIQ_CONFIG.api.football.monthlyQuota + ' req bulan ini' : 'Klasemen real, H2H & statistik laga — aktif saat halaman terkait dibuka', st.football.state === 'live' ? 'LIVE' : 'SIAP')}
+        ${srcRow('demo', 'football-data.org', 'Token valid, subscription belum meng-cover liga (403) — cadangan', 'CADANGAN')}
+        ${(() => { const fs = st.flashscore || {}; const cls = fs.state === 'live' ? 'ok' : fs.state === 'error' ? 'off' : 'demo';
+          const sub = fs.state === 'live' ? 'Jadwal & skor real-time • edge function terhubung • polling ' + Math.round(FOOTIQ_CONFIG.api.flashscore.pollLiveMs / 1000) + ' dtk'
+            : fs.state === 'error' ? 'Edge function "flashscore-api" belum dideploy / error — ' + U.esc(fs.lastError || '') : 'Menunggu koneksi pertama…';
+          return srcRow(cls, 'Flashscore Scraper (cloud)', sub, fs.state === 'live' ? 'LIVE' : fs.state === 'error' ? 'MATI' : 'SIAP'); })()}
         ${srcRow('off', 'Analisis LLM', 'Analisis naratif bertenaga GLM — opsional', 'NONAKTIF')}
         ${srcRow(SB.enabled ? 'ok' : 'off', 'Supabase Cloud', 'Login & sinkronisasi prediksi lintas perangkat', SB.enabled ? 'SIAP' : 'NONAKTIF')}
         <p class="tiny muted" style="margin:10px 2px 18px">Seluruh kredensial tertanam aman di dalam aplikasi — tidak pernah ditampilkan atau dikirim ke pihak lain. Saat sumber utama tak tersedia, aplikasi otomatis memakai data cadangan.</p>
@@ -5896,7 +6273,6 @@ Views.settings = function () {
   R('/leagues', () => Views.leagues(), { title: 'Pusat Liga' });
   R('/teams', () => Views.teams(), { title: 'Pusat Tim' });
   R('/players', () => Views.players(), { title: 'Pemain' });
-  R('/news', () => Views.news(), { title: 'Berita Bola' });
   R('/chat', () => Views.chat(), { title: 'Chat AI' });
   R('/bookmarks', () => Views.bookmarks(), { title: 'Tersimpan' });
   R('/settings', () => Views.settings(), { title: 'Pengaturan' });
@@ -5919,8 +6295,10 @@ Views.settings = function () {
   /* ================= PINTASAN PAPAN TIK ================= */
   document.addEventListener('keydown', e => {
     if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'k') { e.preventDefault(); SearchCtl.open(); }
-    if (e.key === 'Escape') { SearchCtl.close(); }
+    if (e.key === 'Escape') { SearchCtl.close(); UI.closeSidebar(); }
   });
+  /* drawer: tutup otomatis saat layar membesar ke desktop (sidebar kembali statis) */
+  window.addEventListener('resize', () => { if (window.innerWidth > 1024) UI.closeSidebar(); });
 
   /* ================= LOOP DATA ================= */
   const updateLivePill = () => {
