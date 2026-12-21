@@ -515,6 +515,18 @@ table.tbl{width:100%;border-collapse:collapse;font-size:13px}
 [data-theme="light"] .parlay-summary{background:rgba(255,255,255,.95)}
 .parlay-summary .row{display:flex;justify-content:space-between;align-items:center;padding:7px 0;font-size:13px}
 .parlay-summary .row b{font-variant-numeric:tabular-nums}
+/* chip odds di halaman detail laga */
+.odds-chip{display:flex;flex-direction:column;gap:3px;padding:9px 14px;border-radius:11px;background:rgba(255,255,255,.04);border:1px solid var(--stroke);min-width:86px}
+.odds-chip span{font-size:10.5px;color:var(--muted2);font-weight:700;letter-spacing:.3px;white-space:nowrap;max-width:120px;overflow:hidden;text-overflow:ellipsis}
+.odds-chip b{font-size:14.5px}
+[data-theme="light"] .odds-chip{background:rgba(10,20,40,.04)}
+/* leg picker utk parlay manual */
+.leg-picker{max-height:420px;overflow-y:auto;border:1px solid var(--stroke);border-radius:12px}
+.leg-picker-row{display:grid;grid-template-columns:auto 1fr auto;gap:10px;align-items:center;padding:10px 12px;border-bottom:1px solid var(--stroke)}
+.leg-picker-row:last-child{border-bottom:none}
+.leg-picker-row .meta{font-size:11px;color:var(--muted2)}
+.leg-picker-row select{max-width:170px}
+.leg-picker-row input[type=checkbox]{width:17px;height:17px;accent-color:#22c55e;cursor:pointer}
 
 /* ---------- Compare ---------- */
 .cmp-grid{display:grid;grid-template-columns:1fr 200px 1fr;gap:10px;align-items:center}
@@ -778,8 +790,8 @@ table.tbl{width:100%;border-collapse:collapse;font-size:13px}
 'use strict';
 
 const FOOTIQ_CONFIG = {
-  version: '3.2.0',
-  buildDate: '2026-12-20',
+  version: '4.0.0',
+  buildDate: '2026-12-21',
   brand: 'FootIQ AI',
   tagline: 'Prediksi Sepak Bola Cerdas Berbasis AI',
 
@@ -874,6 +886,74 @@ const FOOTIQ_CONFIG = {
     { slug: 'england_-_championship',     name: 'Championship',   short: 'CHA', rffId: 1,  country: 'Inggris',   flag: '🏴', primary: false },
     { slug: 'italy_-_serie_b',            name: 'Serie B',         short: 'SEB', rffId: 18,  country: 'Italia',    flag: '🇮🇹', primary: false },
   ],
+
+  /* ============ KOMPETISI POPULER (event besar saja) ============
+     Jadwal & klasemen hanya memuat liga top, piala domestik utama,
+     dan kompetisi antarklub Eropa — liga kecil/divisi dua/wanita
+     disaring keluar (mirror whitelist edge function flashscore-api). */
+  popular: {
+    pairs: [
+      ['england', ['premier league', 'fa cup', 'league cup', 'carabao cup', 'community shield']],
+      ['spain', ['laliga', 'la liga', 'copa del rey', 'supercopa', 'super cup']],
+      ['italy', ['serie a', 'coppa italia', 'supercoppa']],
+      ['germany', ['bundesliga', 'dfb pokal', 'super cup']],
+      ['france', ['ligue 1', 'coupe de france', 'trophy of champions']],
+      ['netherlands', ['eredivisie']],
+      ['portugal', ['primeira liga', 'liga portugal']],
+      ['turkiye', ['super lig']],
+      ['brazil', ['serie a']],
+      ['saudi arabia', ['pro league', 'super cup', 'kings cup']],
+      ['europe', ['champions league', 'europa league', 'conference league', 'super cup']],
+    ],
+    exclude: [
+      'afc', 'caf', 'concacaf', 'youth', 'path', 'u19', 'u17', 'u23', 'u21',
+      'women', 'frauen', 'femenil', 'femenino', 'futsal', 'beach', 'esports', 'reserve',
+      '2. bundesliga', 'laliga 2', 'la liga 2', 'ligue 2', 'serie b',
+      'liga portugal 2', 'segunda', '1st lig', '2nd lig', '2nd division', 'second division',
+      'premier league 2', 'premier league 3', 'league 2', 'league 3', 'liga 2', 'division 2',
+      'academy', 'development', 'friendly club', 'club friendly',
+    ],
+    euroNames: ['champions league', 'europa league', 'conference league', 'super cup'],
+    /* Uji apakah kompetisi termasuk event besar (negara + nama) */
+    comp(country, name) {
+      const nz = s => String(s || '').normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase().replace(/\s+/g, ' ').trim();
+      const c = nz(country), n = nz(name);
+      if (!n) return false;
+      if (this.exclude.some(x => n.includes(x))) return false;
+      for (const [cc, names] of this.pairs) {
+        const cn = nz(cc);
+        if ((c === cn || (c.length > 3 && (c.includes(cn) || cn.includes(c)))) && names.some(x => n === nz(x) || n.includes(nz(x)))) return true;
+      }
+      return this.euroNames.some(x => n.includes(x));
+    },
+    /* Uji satu objek pertandingan dari sumber mana pun (fs/sharp/rff/demo) */
+    matchOK(m) {
+      if (!m) return false;
+      const nzk = s => String(s || '').normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase().replace(/\s+/g, ' ').trim();
+      /* eksklusi dulu (divisi muda/wanita/dua) lalu whitelist */
+      if (this.exclude.some(x => nzk(String(m.league || '')).includes(x))) return false;
+      if (m.source === 'fs') return this.comp(m.country, m.league);
+      const lg = String(m.league || '');
+      if (this.comp(m.country, lg)) return true;
+      const cfgL = (window.FOOTIQ_CONFIG.leagues || []).find(l => l.primary &&
+        (l.name.toLowerCase() === lg.toLowerCase() || (m.leagueShort && m.leagueShort === l.short)));
+      return !!cfgL;
+    },
+    /* Peta slug stage utk klasemen & riwayat musim (rute /stage edge function) */
+    stages: [
+      { key: 'epl',         name: 'Premier League',      country: 'england',      comp: 'premier-league',   flag: '🏴', countryName: 'Inggris' },
+      { key: 'laliga',      name: 'LaLiga',              country: 'spain',        comp: 'laliga',           flag: '🇪🇸', countryName: 'Spanyol' },
+      { key: 'seriea',      name: 'Serie A',             country: 'italy',        comp: 'serie-a',          flag: '🇮🇹', countryName: 'Italia' },
+      { key: 'bundesliga',  name: 'Bundesliga',          country: 'germany',      comp: 'bundesliga',       flag: '🇩🇪', countryName: 'Jerman' },
+      { key: 'ligue1',      name: 'Ligue 1',             country: 'france',       comp: 'ligue-1',          flag: '🇫🇷', countryName: 'Prancis' },
+      { key: 'eredivisie',  name: 'Eredivisie',          country: 'netherlands',  comp: 'eredivisie',       flag: '🇳🇱', countryName: 'Belanda' },
+      { key: 'primeira',    name: 'Primeira Liga',       country: 'portugal',     comp: 'primeira-liga',    flag: '🇵🇹', countryName: 'Portugal' },
+      { key: 'superlig',    name: 'Süper Lig',           country: 'turkiye',      comp: 'super-lig',        flag: '🇹🇷', countryName: 'Turki' },
+      { key: 'brasileirao', name: 'Brasileirão',         country: 'brazil',       comp: 'serie-a',          flag: '🇧🇷', countryName: 'Brasil' },
+      { key: 'saudi',       name: 'Saudi Pro League',    country: 'saudi-arabia', comp: 'pro-league',       flag: '🇸🇦', countryName: 'Arab Saudi' },
+      { key: 'ucl',         name: 'Champions League',    country: 'europe',       comp: 'champions-league', flag: '🏆', countryName: 'Eropa' },
+    ],
+  },
 
   /* ============ PASAR TARUHAN ENGINE AI (18 pasar) ============ */
   markets: [
@@ -1242,7 +1322,7 @@ const Store = {
 
   /* ---------- parlay ---------- */
   addParlayLeg(leg) {
-    if (this.state.parlayLegs.length >= 15) return false;
+    if (this.state.parlayLegs.length >= 20) return false;
     if (this.state.parlayLegs.some(l => l.matchId === leg.matchId)) return false;
     this.state.parlayLegs.push(leg); this.save(); return true;
   },
@@ -1834,13 +1914,13 @@ const API = {
        home_score|null, away_score|null } ] } ] } */
   fs: {
     _warned: false,
-    async _get(path, timeout) {
+    async _get(path, timeout, qs) {
       const cfg = FOOTIQ_CONFIG.api.flashscore, sb = FOOTIQ_CONFIG.api.supabase;
       /* header auth Supabase: wajib bila verify_jwt aktif, tidak mengganggu bila tidak */
       const headers = {};
       if (sb && sb.anonKey) { headers['apikey'] = sb.anonKey; headers['Authorization'] = 'Bearer ' + sb.anonKey; }
       try {
-        const data = await U.fetchJSON(cfg.baseUrl + path + '?sport=football', { timeout: timeout || 6000, headers });
+        const data = await U.fetchJSON(cfg.baseUrl + path + '?sport=football' + (qs ? '&' + qs : ''), { timeout: timeout || 6000, headers });
         API.status.flashscore.ok = true; API.status.flashscore.state = 'live';
         API.status.flashscore.lastOk = new Date().toISOString(); API.status.flashscore.lastError = null;
         return data;
@@ -1850,8 +1930,8 @@ const API = {
         throw e;
       }
     },
-    async fetchMatches() {
-      const d = await this._get('/matches');
+    async fetchMatches(date) {
+      const d = await this._get('/matches', null, date ? 'date=' + date : null);
       return (d && d.competitions) || [];
     },
     async fetchLive() {
@@ -1869,6 +1949,27 @@ const API = {
         return out;
       }
       return [];
+    },
+    /* Klasemen + seluruh laga musim satu liga populer via rute /stage
+       edge function (cache localStorage 30 menit — hemat & responsif).
+       Respons: { stage:{name,country,slug}, standings:[{name,rows:[...]}],
+                  events:[{id,status,start_time,home,away,home_score,away_score}] } */
+    async stage(country, comp, maxAge) {
+      const cfg = FOOTIQ_CONFIG.api.flashscore, sb = FOOTIQ_CONFIG.api.supabase;
+      const ck = 'footiq_fs_stage_' + country + '_' + comp;
+      try {
+        const c = JSON.parse(localStorage.getItem(ck) || 'null');
+        if (c && c.data && Date.now() - c.at < (maxAge || 30 * 60e3)) return c.data;
+      } catch (e) { /* cache rusak: abaikan */ }
+      const headers = {};
+      if (sb && sb.anonKey) { headers['apikey'] = sb.anonKey; headers['Authorization'] = 'Bearer ' + sb.anonKey; }
+      const data = await U.fetchJSON(
+        cfg.baseUrl + '/stage?country=' + encodeURIComponent(country) + '&comp=' + encodeURIComponent(comp),
+        { timeout: 12000, headers });
+      if (data && data.stage) {
+        try { localStorage.setItem(ck, JSON.stringify({ at: Date.now(), data })); } catch (e) { /* kuota localStorage penuh */ }
+      }
+      return data;
     },
     /* normalisasi -> format internal aplikasi */
     normCompetitions(comps) {
@@ -2014,6 +2115,16 @@ window.API = API;
    ============================================================ */
 'use strict';
 
+/* pencocokan nama tim/liga antar sumber (strip diakritik & tanda baca) */
+function nameEq(a, b) {
+  const nz = s => String(s || '').toLowerCase().normalize('NFD').replace(/[\u0300-\u036f]/g, '').replace(/[^a-z0-9]/g, '');
+  const x = nz(a), y = nz(b);
+  if (!x || !y) return false;
+  if (x === y) return true;
+  if (x.length >= 5 && y.length >= 5 && (x.includes(y) || y.includes(x))) return true;
+  return false;
+}
+
 const Sources = {
   matches: [],            // gabungan upcoming + finished
   oddsByEvent: {},        // eventId -> struktur normOdds
@@ -2030,6 +2141,7 @@ const Sources = {
     this.syncing = true;
     this.loadFs();    /* Flashscore cloud: jadwal + skor (edge function flashscore-api) */
     this.loadRff();   /* RapidAPI: id laga hari ini (cache 24 jam, on-demand) */
+    this.loadFsStages(); /* klasemen + riwayat musim liga populer (real, gratis) */
     try {
       await API.sports().catch(() => {});   // resolusi slug liga (1 req)
       const events = await API.sharpEventsAll().catch(() => null);
@@ -2064,7 +2176,21 @@ const Sources = {
   async loadFs() {
     try {
       const comps = await API.fs.fetchMatches();
-      this.fsMatches = API.fs.normCompetitions(comps);
+      let norm = API.fs.normCompetitions(comps);
+      /* jadwal D+1 & D+2: supaya halaman Prediksi / Mix Parlay selalu punya
+         laga mendatang, terutama di malam hari saat laga hari ini sudah tuntas */
+      const ymdOf = d => d.getUTCFullYear() + '-' + String(d.getUTCMonth() + 1).padStart(2, '0') + '-' + String(d.getUTCDate()).padStart(2, '0');
+      const extra = await Promise.allSettled([1, 2].map(async off => {
+        const d = new Date(Date.now() + off * 864e5);
+        const c2 = await API.fs.fetchMatches(ymdOf(d));
+        return API.fs.normCompetitions(c2);
+      }));
+      for (const r of extra) {
+        if (r.status === 'fulfilled' && Array.isArray(r.value)) {
+          for (const m of r.value) if (!norm.some(x => x.id === m.id)) norm.push(m);
+        }
+      }
+      this.fsMatches = norm;
       this.fsLoading = false;
       this.mergeFsMatches();
       this.fsStartPolling();
@@ -2138,6 +2264,129 @@ const Sources = {
       }
       if (changed) this.emit();
     } catch (e) { /* polling gagal: coba lagi siklus berikutnya */ }
+  },
+
+  /* ---------- Stage LiveScore: klasemen + riwayat musim (data real, tanpa kuota) ----------
+     fsStage[key] = { meta, stage:{name,country}, standings:[...], events:[...] }
+     Dipakai untuk: klasemen liga populer, meta tim (rating/GF/GA/form) yang
+     menaikkan mesin prediksi ke jalur statistik, H2H & statistik real. */
+  fsStage: {},
+  fsStageLoading: {},
+
+  /* muat stage liga-liga populer secara paralel (klasemen + riwayat utk prediksi/H2H) */
+  async loadFsStages() {
+    const stages = (FOOTIQ_CONFIG.popular || {}).stages || [];
+    await Promise.allSettled(stages.map(s => this.loadFsStage(s.key)));
+  },
+
+  async loadFsStage(key, force) {
+    const cfg = ((FOOTIQ_CONFIG.popular || {}).stages || []).find(s => s.key === key);
+    if (!cfg) return null;
+    if (this.fsStage[key] && !force) return this.fsStage[key];
+    if (this.fsStageLoading[key]) return this.fsStageLoading[key];
+    const job = (async () => {
+      try {
+        const d = await API.fs.stage(cfg.country, cfg.comp, force ? 0 : undefined);
+        if (d && d.stage) {
+          this.fsStage[key] = Object.assign({ meta: cfg }, d);
+          this.emit();
+          return this.fsStage[key];
+        }
+      } catch (e) {
+        /* rute /stage belum terdeploy / liga tak punya stage -> fallback sumber lain */
+        API.status.flashscore.lastError = 'stage: ' + (e.message || e);
+      } finally {
+        delete this.fsStageLoading[key];
+      }
+      return null;
+    })();
+    this.fsStageLoading[key] = job;
+    return job;
+  },
+
+  /* baris klasemen terpetakan (bentuk sama dgn mapRffStanding/DEMO) + form dari riwayat */
+  fsRowsFor(key) {
+    const st = this.fsStage[key];
+    if (!st || !st.standings || !st.standings.length) return null;
+    const tbl = st.standings[0];
+    const evs = (st.events || []).filter(e => e && e.status === 'finished' && e.home_score != null)
+      .sort((a, b) => new Date(b.start_time) - new Date(a.start_time));
+    return (tbl.rows || []).map(r => {
+      const ppg = r.pld ? +(r.pts / r.pld).toFixed(2) : 0;
+      const mine = evs.filter(e => nameEq(e.home.name, r.name) || nameEq(e.away.name, r.name));
+      const form = [];
+      for (const e of mine.slice(0, 6)) {
+        const isH = nameEq(e.home.name, r.name);
+        const my = isH ? e.home_score : e.away_score, opp = isH ? e.away_score : e.home_score;
+        form.push(my > opp ? 'W' : my === opp ? 'D' : 'L');
+      }
+      return {
+        id: 'fst_' + key + '_' + r.rank, name: r.name, fullName: r.name,
+        league: key, lgMeta: { name: st.meta.name, short: '', flag: st.meta.flag, country: st.meta.countryName },
+        pos: r.rank, P: r.pld, W: r.w, D: r.d, L: r.l, GF: r.gf, GA: r.ga, GD: r.gd, Pts: r.pts,
+        ppg, rating: Math.round(52 + ppg * 10), color: U.strColor(r.name), form,
+      };
+    });
+  },
+
+  /* meta tim real dari seluruh stage yang sudah termuat (pencocokan nama fuzzy) */
+  fsTeamMeta(teamName) {
+    if (!teamName) return null;
+    for (const key of Object.keys(this.fsStage)) {
+      const rows = this.fsRowsFor(key) || [];
+      const hit = rows.find(r => nameEq(r.name, teamName));
+      if (hit) return hit;
+    }
+    return null;
+  },
+
+  /* H2H + statistik musim real utk satu laga (dari seluruh stage termuat) */
+  fsH2H(m) {
+    const meet = [], hist = { h: [], a: [] };
+    for (const key of Object.keys(this.fsStage)) {
+      const st = this.fsStage[key];
+      for (const e of (st.events || [])) {
+        if (!e || e.home_score == null || e.status !== 'finished') continue;
+        const hm = nameEq(e.home.name, m.home) || nameEq(e.away.name, m.home);
+        const am = nameEq(e.home.name, m.away) || nameEq(e.away.name, m.away);
+        if (hm && am) meet.push({ date: e.start_time, home: e.home.name, away: e.away.name, score: { h: e.home_score, a: e.away_score }, league: st.meta.name });
+        if (hm) hist.h.push(e);
+        if (am) hist.a.push(e);
+      }
+    }
+    meet.sort((x, y) => new Date(y.date) - new Date(x.date));
+    const formRes = (list, teamName, n) => list
+      .sort((x, y) => new Date(y.start_time) - new Date(x.start_time)).slice(0, n || 5)
+      .map(e => {
+        const isH = nameEq(e.home.name, teamName);
+        const my = isH ? e.home_score : e.away_score, opp = isH ? e.away_score : e.home_score;
+        return { res: my > opp ? 'W' : my === opp ? 'D' : 'L', my, opp, date: e.start_time, match: { home: e.home.name, away: e.away.name, score: { h: e.home_score, a: e.away_score }, league: '' } };
+      });
+    const agg = list => {
+      const n = list.length;
+      if (!n) return null;
+      let gf = 0, ga = 0, btts = 0, o25 = 0;
+      for (const e of list) {
+        const isH = nameEq(e.home.name, m.home);
+        const my = isH ? e.home_score : e.away_score, opp = isH ? e.away_score : e.home_score;
+        gf += my; ga += opp;
+        if (my > 0 && opp > 0) btts++;
+        if (my + opp > 2.5) o25++;
+      }
+      return { n, gpg: +(gf / n).toFixed(2), gapg: +(ga / n).toFixed(2), bttsPct: Math.round(btts / n * 100), o25Pct: Math.round(o25 / n * 100) };
+    };
+    let aw = 0, bw = 0, dr = 0;
+    for (const r of meet) {
+      const hIsM = nameEq(r.home, m.home);
+      const mh = hIsM ? r.score.h : r.score.a, ma = hIsM ? r.score.a : r.score.h;
+      if (mh > ma) aw++; else if (mh < ma) bw++; else dr++;
+    }
+    return {
+      meetings: meet.slice(0, 8), aw, bw, dr,
+      formH: formRes(hist.h, m.home, 5), formA: formRes(hist.a, m.away, 5),
+      aggH: agg(hist.h), aggA: agg(hist.a),
+      metaH: this.fsTeamMeta(m.home), metaA: this.fsTeamMeta(m.away),
+    };
   },
 
   /* ---------- RapidAPI football: id laga, klasemen, logo ---------- */
@@ -2254,9 +2503,13 @@ const Sources = {
       || DEMO.results.find(m => m.id === id) || null;
   },
   matchTeamsMeta(m) {
+    /* UTAMAKAN meta real dari stage LiveScore (klasemen + riwayat musim):
+       GF/GA/P real -> mesin prediksi naik ke jalur statistik (bukan rating demo) */
+    const fh = this.fsTeamMeta(m.home), fa = this.fsTeamMeta(m.away);
+    if (fh && fa) return { h: fh, a: fa };
     /* lengkapi dengan info demo (rating, form, standing) bila cocok */
-    const h = (m.homeTeam && m.homeTeam.rating !== undefined) ? m.homeTeam : (DEMO.teamByName(m.home) || null);
-    const a = (m.awayTeam && m.awayTeam.rating !== undefined) ? m.awayTeam : (DEMO.teamByName(m.away) || null);
+    const h = (m.homeTeam && m.homeTeam.rating !== undefined) ? m.homeTeam : (DEMO.teamByName(m.home) || fh || null);
+    const a = (m.awayTeam && m.awayTeam.rating !== undefined) ? m.awayTeam : (DEMO.teamByName(m.away) || fa || null);
     return { h, a };
   },
 
@@ -2305,12 +2558,23 @@ const Sources = {
 
   /* ---------- klasemen ---------- */
   standings(leagueKey) {
+    /* UTAMAKAN klasemen real LiveScore (stage, gratis) -> RapidAPI -> demo */
+    const fs = this.fsRowsFor(leagueKey);
+    if (fs && fs.length) return fs;
     const rffId = this.rffIdFor(leagueKey);
     const t = rffId && this.rffStandings[rffId];
     if (t && t.length) return t;
     return DEMO.standings[leagueKey] || [];
   },
   standingsForMatch(match) {
+    /* klasemen real utk laga sumber fs: cocokkan liga dgn stage termuat */
+    for (const key of Object.keys(this.fsStage)) {
+      const st = this.fsStage[key];
+      if (st.meta && match.league && nameEq(st.meta.name, match.league)) {
+        const rows = this.fsRowsFor(key);
+        if (rows && rows.length) return rows;
+      }
+    }
     const meta = this.leagueOf(match);
     /* coba cocokkan liga sharp -> demo league key berdasar nama */
     const key = Object.keys(DEMO.leagues).find(k => {
@@ -2644,6 +2908,29 @@ const AIE = {
     res['btts'] = { pick: btPick, actual: btActual, hit: btPick === btActual, prob: Math.max(bt.yes, bt.no) };
     return res;
   },
+  /* nilai satu pilihan pasar terhadap skor akhir -> true / false / null (tak dinilai)
+     Dipakai penilaian otomatis tiket mix parlay yang tersimpan. */
+  gradePick(market, pick, h, a) {
+    const t = h + a;
+    switch (String(market)) {
+      case '1x2': return pick === 'h' ? h > a : pick === 'a' ? a > h : h === a;
+      case 'dnb': return h === a ? null : (pick === 'h' ? h > a : a > h);
+      case 'dc': return pick === 'hd' ? h >= a : pick === 'ha' ? h !== a : a >= h;
+      case 'btts': return (pick === 'yes') === (h > 0 && a > 0);
+      case 'oe': return (pick === 'odd') === (t % 2 === 1);
+      case 'winau': return (h !== a) && t > 1.5;
+      case 'cs': return String(pick) === h + '-' + a;
+      default: {
+        if (/^ou\d$/.test(String(market))) {
+          const d = String(market).slice(2);
+          const line = +(d[0] + '.' + (d[1] || '5'));
+          if (t === line) return null;
+          return (pick === 'over') === (t > line);
+        }
+        return null; /* AH / HTFT / teamtotal: tidak dinilai otomatis */
+      }
+    }
+  },
 };
 
 window.AIE = AIE;
@@ -2914,10 +3201,59 @@ const StatsE = {
     };
   },
 
+  /* ---------- kalibrasi akurasi per pasar (rasio hit-rate vs prob rata-rata) ----------
+     Dipakai analisa mix parlay: probabilitas kaki dikalibrasi dengan akurasi
+     historis model pada pasar yang sama. Rasio dibatasi 0.6-1.4. */
+  calibration() {
+    const out = {};
+    const by = {};
+    for (const p of Store.state.predictions.filter(x => x.evaluated)) {
+      for (const [mk, ev] of Object.entries(p.evalRes || {})) {
+        const b = by[mk] = by[mk] || { hit: 0, probSum: 0, n: 0 };
+        b.n++; if (ev.hit) b.hit++; b.probSum += (ev.prob || 0);
+      }
+    }
+    let oHit = 0, oN = 0, oProb = 0;
+    for (const [mk, b] of Object.entries(by)) {
+      const rate = b.n ? b.hit / b.n : 0, avgP = b.n ? b.probSum / b.n : 0;
+      out[mk] = { n: b.n, rate, avgP, factor: avgP > 0 ? Math.min(1.4, Math.max(.6, rate / avgP)) : 1 };
+      oHit += b.hit; oN += b.n; oProb += b.probSum;
+    }
+    const oRate = oN ? oHit / oN : 0, oAvgP = oN ? oProb / oN : 0;
+    out._overall = { n: oN, rate: oRate, avgP: oAvgP, factor: (oN && oAvgP > 0) ? Math.min(1.4, Math.max(.6, oRate / oAvgP)) : 1 };
+    return out;
+  },
+
   /* auto-evaluasi prediksi yang sudah selesai */
   async autoEvaluate() {
     for (const p of Store.state.predictions) {
       if (p.evaluated) continue;
+      /* tiket mix parlay: nilai tiap kaki — tiket MENANG hanya bila SEMUA kaki lolos */
+      if (p.isParlay && Array.isArray(p.parlayLegs) && p.parlayLegs.length) {
+        const legRes = [];
+        let decided = true, allHit = true, lost = false;
+        for (const l of p.parlayLegs) {
+          let hit = null;
+          const mm = Sources.matchById(l.matchId);
+          if (mm && mm.status === 'finished' && mm.score) hit = AIE.gradePick(l.market, l.pick, mm.score.h, mm.score.a);
+          else {
+            const dr = DEMO.results.find(r => r.id === l.matchId);
+            if (dr && dr.score && new Date(dr.start) < new Date()) hit = AIE.gradePick(l.market, l.pick, dr.score.h, dr.score.a);
+          }
+          legRes.push({ matchId: l.matchId, matchLabel: l.matchLabel, pickLabel: l.pickLabel, market: l.market, pick: l.pick, hit, prob: l.prob, odds: l.odds });
+          if (hit === null) decided = false;
+          else if (hit === false) { allHit = false; lost = true; }
+        }
+        p.legRes = legRes;
+        if (lost) {
+          p.evaluated = true; p.parlayStatus = 'kalah'; p.evalHit = false;
+          Store.recordPredictionResult(false);
+        } else if (decided && allHit) {
+          p.evaluated = true; p.parlayStatus = 'menang'; p.evalHit = true;
+          Store.recordPredictionResult(true);
+        }
+        continue;
+      }
       const m = Sources.matchById(p.matchId);
       if (!m || m.status !== 'finished' || !m.score) {
         /* cek hasil demo */
@@ -3403,9 +3739,10 @@ const UI = {
     { id: 'matches', label: 'Pertandingan', icon: 'ball' },
     { id: 'live', label: 'Live', icon: 'live', tag: 'LIVE' },
     { group: 'Bertaruh Cerdas' },
+    { id: 'prediksi', label: 'Prediksi AI', icon: 'accuracy', plus: true },
     { id: 'odds', label: 'Odds & Bandar', icon: 'odds' },
     { id: 'value', label: 'Value Bets', icon: 'value' },
-    { id: 'parlay', label: 'Akumulator AI', icon: 'parlay', plus: true },
+    { id: 'parlay', label: 'Mix Parlay AI', icon: 'parlay', plus: true },
     { group: 'Analisis' },
     { id: 'trends', label: 'Tren & Streak', icon: 'trend', plus: true },
     { id: 'compare', label: 'Banding Tim', icon: 'compare', plus: true },
@@ -3413,6 +3750,7 @@ const UI = {
     { id: 'accuracy', label: 'Akurasi AI', icon: 'accuracy' },
     { id: 'reports', label: 'Laporan', icon: 'report' },
     { group: 'Referensi' },
+    { id: 'standings', label: 'Klasemen', icon: 'league', plus: true },
     { id: 'leagues', label: 'Pusat Liga', icon: 'league' },
     { id: 'teams', label: 'Pusat Tim', icon: 'team' },
     { id: 'players', label: 'Pemain', icon: 'player' },
@@ -4198,14 +4536,18 @@ Views.matches = function () {
   else if (f.status === 'finished') list = Sources.finished();
   else { list = Sources.upcoming(); if (!list.length) list = DEMO.fixtures.slice(); }
 
-  /* default 'top': hanya liga utama + laga sumber cloud (Flashscore/RapidAPI),
-     liga-liga kecil tetap bisa dilihat lewat chip "Semua Liga" */
+  /* default 'top': hanya event besar — liga populer (mirror whitelist edge
+     function), laga sumber RapidAPI/Sharp liga utama, lalu sumber cloud lain
+     yang teridentifikasi populer. Liga kecil tetap bisa dilihat via "Semua Liga" */
   if (f.league === 'top') {
     const lgNames = leagues.map(l => l.name.toLowerCase());
     const lgShort = leagues.map(l => l.short);
-    list = list.filter(m => m.source === 'fs' || m.source === 'rff' ||
-      lgNames.includes(String(m.league || '').toLowerCase()) ||
-      lgShort.includes(m.leagueShort));
+    const pop = FOOTIQ_CONFIG.popular;
+    list = list.filter(m => {
+      if (pop && pop.matchOK(m)) return true;
+      return !pop && (m.source === 'fs' || m.source === 'rff' || m.source === 'sharp' ||
+        lgNames.includes(String(m.league || '').toLowerCase()) || lgShort.includes(m.leagueShort));
+    });
   }
 
   if (f.league !== 'all' && f.league !== 'top') {
@@ -4325,6 +4667,41 @@ Views.match = async function (params) {
       <button class="btn btn-gold sm" onclick="Router.go('simulator?m=${encodeURIComponent(m.id)}')">${UI.icon('sim', 15)} Simulasi</button>
     </div>
 
+    ${(() => {
+      /* strip odds: konsensus bookmaker (SharpAPI, bila laga ter-cover),
+         selain itu fair odds model dari distribusi gol */
+      const mkOu = pred.markets['ou25'], mkBt = pred.markets['btts'];
+      const full = Sources.oddsFor(m.id);
+      const cMl = full && full.consensus && full.consensus.moneyline;
+      const cTg = full && full.consensus && full.consensus.total_goals;
+      const cBt = full && full.consensus && full.consensus.both_teams_to_score;
+      const live = !!(cMl && cMl.h);
+      const odds1 = live ? cMl.h : (p1.h > 0 ? 1 / p1.h : null);
+      const oddsX = live ? cMl.d : (p1.d > 0 ? 1 / p1.d : null);
+      const odds2 = live ? cMl.a : (p1.a > 0 ? 1 / p1.a : null);
+      const ou = (cTg && cTg.over) || (mkOu.over > 0 ? 1 / mkOu.over : null);
+      const un = (cTg && cTg.under) || (mkOu.under > 0 ? 1 / mkOu.under : null);
+      const by = (cBt && cBt.yes) || (mkBt.yes > 0 ? 1 / mkBt.yes : null);
+      const bn = (cBt && cBt.no) || (mkBt.no > 0 ? 1 / mkBt.no : null);
+      const f = v => v ? U.fmtOdds(v) : '-';
+      return `<div class="card" style="margin-bottom:18px;padding:14px 16px">
+        <div style="display:flex;align-items:center;gap:10px;flex-wrap:wrap">
+          <span class="tiny muted" style="font-weight:800">ODDS</span>
+          <span class="badge ${live ? 'green' : 'gray'}" style="margin-right:6px">${live ? 'Konsensus pasar' : 'Estimasi model'}</span>
+          <span class="tiny muted" style="flex:1;min-width:140px">${live ? 'Rata-rata ' + (cMl.count || 'beberapa') + ' bookmaker (SharpAPI)' : 'fair odds dari distribusi gol model'}</span>
+        </div>
+        <div style="display:flex;gap:14px;flex-wrap:wrap;margin-top:10px">
+          <div class="odds-chip"><span>${U.esc(m.home)}</span><b class="mono">${f(odds1)}</b></div>
+          <div class="odds-chip"><span>Seri</span><b class="mono">${f(oddsX)}</b></div>
+          <div class="odds-chip"><span>${U.esc(m.away)}</span><b class="mono">${f(odds2)}</b></div>
+          <div class="odds-chip"><span>Over 2.5</span><b class="mono">${f(ou)}</b></div>
+          <div class="odds-chip"><span>Under 2.5</span><b class="mono">${f(un)}</b></div>
+          <div class="odds-chip"><span>BTTS Ya</span><b class="mono">${f(by)}</b></div>
+          <div class="odds-chip"><span>BTTS Tidak</span><b class="mono">${f(bn)}</b></div>
+        </div>
+      </div>`;
+    })()}
+
     <div class="tabs">
       <div class="tab ${this._mtab === 'analisis' ? 'on' : ''}" data-t="analisis">${UI.icon('brain', 15)} Analisis AI</div>
       <div class="tab ${this._mtab === 'pasar' ? 'on' : ''}" data-t="pasar">${UI.icon('odds', 15)} 18 Pasar</div>
@@ -4366,6 +4743,31 @@ Views.match = async function (params) {
           </div>
         </div>
       </div>
+
+      ${(() => {
+        /* kartu konsensus multi-sumber: model statistik, rating, pasar, histori */
+        const fsH = (m.source === 'fs') ? Sources.fsH2H(m) : null;
+        const realStats = fsH && fsH.metaH && fsH.metaA;
+        const hasOdds = !!(Sources.oddsFor(m.id) && Sources.oddsFor(m.id).consensus && Sources.oddsFor(m.id).consensus.moneyline);
+        const pathReal = String(pred.dataSource || '').includes('statistik');
+        const src = [
+          { nm: 'Model Poisson Statistik', ds: pathReal ? 'GF/GA real musim berjalan (LiveScore)' : 'estimasi rating — data statistik musim belum termuat', ok: pathReal },
+          { nm: 'Rating Kekuatan Tim', ds: 'kekuatan relatif dari poin per laga klasemen', ok: realStats || !!(Sources.matchTeamsMeta(m).h) },
+          { nm: 'Konsensus Pasar (Bookmaker)', ds: hasOdds ? 'odds rata-rata SharpAPI 87+ sportsbook' : 'estimasi internal — laga belum ter-cover odds bookmaker', ok: hasOdds },
+          { nm: 'Historis & Form Musim', ds: realStats ? ('H2H musim + form 5 laga (' + (fsH.meetings.length) + ' pertemuan)') : 'riwayat musim belum termuat utk kedua tim', ok: !!realStats },
+        ];
+        return `<div class="card" style="margin-top:16px">
+          <div class="card-title">${UI.icon('accuracy', 18)} Sumber Prediksi (Konsensus Multi-Model)</div>
+          <p class="tiny muted" style="margin-bottom:10px">Prediksi di atas adalah gabungan (ensemble) beberapa sumber analitik independen; probabilitas akhir mengikuti sumber yang paling relevan untuk laga ini.</p>
+          <div class="grid g2">
+            ${src.map(s => `<div style="display:flex;gap:10px;align-items:flex-start;padding:8px 10px;border-radius:10px;background:var(--bg2, rgba(255,255,255,.03));margin-bottom:8px">
+              <span class="badge ${s.ok ? 'green' : 'gold'}" style="flex:none">${s.ok ? 'AKTIF' : 'TERBATAS'}</span>
+              <div><b style="font-size:12.5px">${U.esc(s.nm)}</b><div class="tiny muted" style="margin-top:2px">${U.esc(s.ds)}</div></div>
+            </div>`).join('')}
+          </div>
+          <p class="tiny muted" style="margin-top:6px">Tingkat keakuratan historis model terpantau otomatis di halaman <a href="#/accuracy" style="color:var(--accent)">Akurasi AI</a>.</p>
+        </div>`;
+      })()}
 
       <div class="sec-head"><h2>${UI.icon('chart', 19)} Ringkasan Pasar Utama</h2></div>
       <div class="tbl-wrap"><table class="tbl">
@@ -4428,10 +4830,19 @@ Views.match = async function (params) {
     ['analisis', 'pasar', 'odds', 'h2h'].forEach(k =>
       document.getElementById('mt-' + k).style.display = k === t.dataset.t ? 'block' : 'none');
     if (t.dataset.t === 'odds' && !this._oddsLoaded) { this._oddsLoaded = true; loadBooks(); }
-    if (t.dataset.t === 'h2h' && !this._h2hLoaded) { this._h2hLoaded = true; renderH2H(); }
+    if (t.dataset.t === 'h2h' && !this._h2hLoaded) {
+      this._h2hLoaded = true; renderH2H();
+      /* bila stage/riwayat musim belum termuat, tunggu lalu render ulang dgn data real */
+      if (!Object.keys(Sources.fsStage).length) {
+        Sources.loadFsStages().then(() => { if (document.getElementById('mt-h2h-body')) renderH2H(); });
+      }
+    }
   }));
   this._oddsLoaded = this._mtab === 'odds';
   this._h2hLoaded = this._mtab === 'h2h';
+  if (this._mtab === 'h2h' && !Object.keys(Sources.fsStage).length && m.source === 'fs') {
+    Sources.loadFsStages().then(() => { if (this._mtab === 'h2h' && document.getElementById('mt-h2h-body')) renderH2H(); });
+  }
   /* tab Berita dihapus: jaga-jaga state lama 'berita' dari sesi sebelumnya */
   if (this._mtab === 'berita') { this._mtab = 'analisis'; }
   this._newsLoaded = false;
@@ -4616,11 +5027,63 @@ Views.match = async function (params) {
     }
   };
 
+  /* ---------- H2H & statistik real dari stage LiveScore (riwayat musim, tanpa kuota) ---------- */
+  const renderFsH2H = (box, fh) => {
+    const stRow = meta => meta ? `<tr><td>Peringkat</td><td class="num"><b>#${meta.pos}</b> • ${meta.Pts} poin (${meta.P} laga)</td></tr>
+      <tr><td>Rekor</td><td class="num">${meta.W}-M / ${meta.D}-S / ${meta.L}-K</td></tr>
+      <tr><td>Gol buang / kebobolan per laga</td><td class="num">${(meta.GF / Math.max(meta.P, 1)).toFixed(2)} / ${(meta.GA / Math.max(meta.P, 1)).toFixed(2)}</td></tr>`
+      : `<tr><td colspan="2" class="tiny muted">Belum ada data klasemen tim ini di liga yang termuat.</td></tr>`;
+    const aggRow = (agg) => agg ? `<tr><td>BTTS (riwayat ${agg.n} laga)</td><td class="num">${agg.bttsPct}%</td></tr>
+      <tr><td>Over 2.5 (riwayat)</td><td class="num">${agg.o25Pct}%</td></tr>` : '';
+    box.innerHTML = `
+      <div class="grid g2">
+        <div class="card">
+          <div class="card-title">${UI.icon('team', 18)} Head-to-Head — Riwayat Musim (LiveScore)</div>
+          ${fh.meetings.length ? `
+            <div style="display:flex;justify-content:space-between;margin-bottom:10px;font-weight:800">
+              <span style="color:var(--accent)">${U.esc(m.home)}: ${fh.aw}</span>
+              <span class="muted">Seri: ${fh.dr}</span>
+              <span style="color:var(--accent2)">${U.esc(m.away)}: ${fh.bw}</span>
+            </div>
+            ${fh.meetings.map(r => `
+              <div class="match-row" style="padding:10px 12px;margin-bottom:7px">
+                <div class="teams" style="flex:1">
+                  <div class="team-line"><span>${U.esc(r.home)}</span><span class="sc ${r.score.h > r.score.a ? 'w' : ''}" style="margin-left:auto">${r.score.h}</span></div>
+                  <div class="team-line"><span>${U.esc(r.away)}</span><span class="sc ${r.score.a > r.score.h ? 'w' : ''}" style="margin-left:auto">${r.score.a}</span></div>
+                </div>
+                <div class="meta"><span class="tiny muted">${U.fmtShort(r.date)} • ${U.esc(r.league)}</span></div>
+              </div>`).join('')}`
+          : `<p class="tiny muted">Kedua tim belum pernah bertemu di musim berjalan (data riwayat ${Object.keys(Sources.fsStage).length} liga populer).</p>`}
+          <div style="margin-top:10px;display:flex;gap:18px;flex-wrap:wrap">
+            <div><span class="tiny muted" style="display:block;margin-bottom:4px">Form ${U.esc(m.home)}</span>${UI.formDots(fh.formH.map(f => f.res))}</div>
+            <div><span class="tiny muted" style="display:block;margin-bottom:4px">Form ${U.esc(m.away)}</span>${UI.formDots(fh.formA.map(f => f.res))}</div>
+          </div>
+        </div>
+        <div class="card">
+          <div class="card-title">${UI.icon('chart', 18)} Statistik Musim Berjalan</div>
+          <div class="grid g2" style="margin-bottom:12px">
+            <div>
+              <b style="font-size:12.5px;color:var(--accent)">${U.esc(m.home)}</b>
+              <table class="tbl" style="margin-top:6px;font-size:12px"><tbody>${stRow(fh.metaH)}${aggRow(fh.aggH)}</tbody></table>
+            </div>
+            <div>
+              <b style="font-size:12.5px;color:var(--accent2)">${U.esc(m.away)}</b>
+              <table class="tbl" style="margin-top:6px;font-size:12px"><tbody>${stRow(fh.metaA)}${aggRow(fh.aggA)}</tbody></table>
+            </div>
+          </div>
+          <p class="tiny muted">Sumber: klasemen & seluruh laga musim dari edge function Flashscore — tanpa kuota API. Statistik laga live (penguasaan bola dll.) menyusul setelah kickoff via RapidAPI bila tersedia.</p>
+        </div>
+      </div>`;
+  };
+
   /* ---------- h2h ---------- */
   const renderH2H = () => {
     const box = document.getElementById('mt-h2h-body');
     if (!box) return;
     if (m.rffId) { renderRffH2H(box); return; }
+    /* data real dari riwayat musim (stage LiveScore) bila kedua tim teridentifikasi */
+    const fh = Sources.fsH2H(m);
+    if (fh && (fh.meetings.length || fh.metaH || fh.metaA)) { renderFsH2H(box, fh); return; }
     const h2h = StatsE.h2h(m.home, m.away);
     const formH = StatsE.formOf(m.home, 5), formA = StatsE.formOf(m.away, 5);
     box.innerHTML = `
@@ -4719,7 +5182,7 @@ Views.addLegFromMatch = function (m, pred) {
     matchId: m.id, matchLabel: pred.matchLabel, market, pick, pickLabel, prob,
     odds: +odds, ev: +(prob * odds - 1).toFixed(3), conf: pred.confidence, league: m.league,
   });
-  UI.toast(ok ? pickLabel + ' ditambahkan — buka menu Akumulator AI' : 'Pilihan dari laga ini sudah ada / kuota kaki penuh (15)', ok ? 'success' : 'warn', 'Akumulator');
+  UI.toast(ok ? pickLabel + ' ditambahkan — buka menu Mix Parlay AI' : 'Pilihan dari laga ini sudah ada / kuota kaki penuh (20)', ok ? 'success' : 'warn', 'Akumulator');
 };
 
 /* ================================================================
@@ -4942,26 +5405,76 @@ Views.value = async function () {
 };
 
 /* ================================================================
-   AKUMULATOR AI (PARLAY)
+   AKUMULATOR AI (PARLAY) — mix parlay 3-20 laga
+   Mode: pembangun otomatis, pilih laga sendiri (manual), analisa
+   tingkat keakuratan & kemenangan, simpan + penilaian hasil.
    ================================================================ */
 Views._pl = { n: 4, minConf: 62, needEv: true };
+Views._plP = { q: '', sel: {}, preds: {} };
+
+/* opsi pilihan utk satu laga di picker: model terbaik + 1X2 + O/U 2.5 + BTTS */
+Views.plPickOptions = function (m) {
+  const cache = this._plP.preds;
+  let pred = cache[m.id];
+  if (!pred) { try { pred = AIE.predict(m); } catch (e) { return []; } cache[m.id] = pred; }
+  const full = Sources.oddsFor(m.id);
+  const cMl = full && full.consensus && full.consensus.moneyline;
+  const cTg = full && full.consensus && full.consensus.total_goals;
+  const cBt = full && full.consensus && full.consensus.both_teams_to_score;
+  const p1 = pred.markets['1x2'], ou = pred.markets['ou25'], bt = pred.markets['btts'];
+  const od = (p, c) => (c || (p > 0 ? 1 / p : null));
+  const mkOpt = (market, pick, label, prob, odds) => ({ market, pick, label, prob, odds: +odds, conf: pred.confidence });
+  const opts = [];
+  const top = pred.picks[0];
+  if (top) opts.push(mkOpt(top.market, top.pick, '★ ' + top.label + ' (rekomendasi model)', top.prob, od(top.prob, top.market === '1x2' && cMl ? (top.pick === 'h' ? cMl.h : top.pick === 'a' ? cMl.a : cMl.d) : null)));
+  opts.push(mkOpt('1x2', 'h', '1 • Menang ' + m.home, p1.h, od(p1.h, cMl && cMl.h)));
+  opts.push(mkOpt('1x2', 'd', 'X • Seri', p1.d, od(p1.d, cMl && cMl.d)));
+  opts.push(mkOpt('1x2', 'a', '2 • Menang ' + m.away, p1.a, od(p1.a, cMl && cMl.a)));
+  opts.push(mkOpt('ou25', 'over', 'Over 2.5', ou.over, od(ou.over, cTg && cTg.over)));
+  opts.push(mkOpt('ou25', 'under', 'Under 2.5', ou.under, od(ou.under, cTg && cTg.under)));
+  opts.push(mkOpt('btts', 'yes', 'BTTS Ya', bt.yes, od(bt.yes, cBt && cBt.yes)));
+  opts.push(mkOpt('btts', 'no', 'BTTS Tidak', bt.no, od(bt.no, cBt && cBt.no)));
+  return opts.filter(o => o.odds && o.odds > 1);
+};
 
 Views.parlay = function () {
   const page = document.getElementById('page');
   const legs = Store.state.parlayLegs;
   const agg = legs.length ? Sim.parlay(legs.map(l => ({ prob: l.prob, odds: l.odds }))) : null;
   const cfg = this._pl;
+  const cfgP = this._plP;
+
+  /* daftar laga utk picker manual: hanya event besar */
+  const pop = FOOTIQ_CONFIG.popular;
+  let pickerList = Sources.upcoming().filter(m => pop ? pop.matchOK(m) : true).slice(0, 60);
+  if (cfgP.q) { const q = cfgP.q.toLowerCase(); pickerList = pickerList.filter(m => (m.home + ' ' + m.away + ' ' + m.league).toLowerCase().includes(q)); }
+  pickerList = U.sortBy(pickerList, 'start').slice(0, 30);
+
+  /* analisa tiket: verdict per kaki + kalibrasi akurasi historis */
+  const cal = StatsE.calibration();
+  let adjusted = 1;
+  const legRows = legs.map(l => {
+    const c = cal[l.market] || cal._overall;
+    const adj = (c && c.n >= 5) ? Math.min(.95, Math.max(.02, l.prob * c.factor)) : l.prob;
+    adjusted *= adj;
+    const verdict = l.prob >= .7 ? ['Aman', 'green'] : l.prob >= .55 ? ['Waspada', 'gold'] : ['Berisiko', 'red'];
+    return Object.assign({}, l, { adj, verdict, calN: c ? c.n : 0 });
+  });
+  const acc = StatsE.accuracy();
+  const savedParlays = Store.state.predictions.filter(p => p.isParlay);
+  const spWon = savedParlays.filter(p => p.parlayStatus === 'menang').length;
+  const spLost = savedParlays.filter(p => p.parlayStatus === 'kalah').length;
 
   page.innerHTML = `
-    ${UI.pageHead('Akumulator AI', 'Bangun parlay berbasis model — setiap kaki dipilih dari rekomendasi ber-confidence tinggi, lengkap dengan probabilitas gabungan & EV tiket.',
-      '<span class="badge green">BARU</span>')}
+    ${UI.pageHead('Mix Parlay AI', 'Susun mix parlay 3–20 laga: pembangun otomatis atau pilih laga sendiri, lengkap dengan analisa tingkat keakuratan, probabilitas kemenangan, dan penyimpanan tiket.',
+      '<span class="badge green">MIX PARLAY</span>')}
     <div class="grid g32">
       <div>
         <div class="card" style="margin-bottom:16px">
           <div class="card-title">${UI.icon('brain', 18)} Pembangun Otomatis</div>
           <div style="display:flex;gap:10px;flex-wrap:wrap;align-items:center;margin-bottom:12px">
             <span class="tiny muted">Jumlah kaki:</span>
-            <div class="segment">${[3, 4, 5, 6].map(n => `<button class="${cfg.n === n ? 'on' : ''}" data-n="${n}">${n}</button>`).join('')}</div>
+            <div class="segment">${[3, 5, 8, 10, 15, 20].map(n => `<button class="${cfg.n === n ? 'on' : ''}" data-n="${n}">${n}</button>`).join('')}</div>
           </div>
           <div style="display:flex;gap:10px;flex-wrap:wrap;align-items:center;margin-bottom:14px">
             <span class="tiny muted">Confidence minimal:</span>
@@ -4975,22 +5488,53 @@ Views.parlay = function () {
             <button class="btn btn-primary" id="pl-build">${UI.icon('brain', 15)} Bangun Akumulator</button>
             <button class="btn btn-ghost" id="pl-clear">${UI.icon('trash', 15)} Kosongkan</button>
           </div>
-          <p class="tiny muted" style="margin-top:12px">Algoritma memindai pertandingan mendatang, mengambil rekomendasi tertinggi per laga (maks 1 kaki per laga), lalu menyusun tiket dengan EV gabungan terbaik.</p>
+          <p class="tiny muted" style="margin-top:12px">Algoritma memindai pertandingan event besar mendatang, mengambil rekomendasi tertinggi per laga (maks 1 kaki per laga), lalu menyusun tiket dengan EV gabungan terbaik.</p>
+        </div>
+
+        <div class="card" style="margin-bottom:16px">
+          <div class="card-title">${UI.icon('ball', 18)} Pilih Laga Sendiri (Manual)</div>
+          <p class="tiny muted" style="margin-bottom:10px">Centang laga pilihan Anda dari daftar event besar, tentukan jenis pilihan tiap laga (1X2 / Over-Under / BTTS / rekomendasi model), lalu masukkan ke tiket. Kuota kaki: 3–20 laga.</p>
+          <div style="display:flex;gap:10px;flex-wrap:wrap;align-items:center;margin-bottom:10px">
+            <input class="input" id="plp-q" style="max-width:220px" placeholder="Cari tim / liga…" value="${U.esc(cfgP.q)}">
+            <button class="btn btn-ghost sm" id="plp-add">${UI.icon('parlay', 14)} Masukkan terpilih (<b id="plp-count">0</b>)</button>
+          </div>
+          ${pickerList.length ? `<div class="leg-picker">
+            ${pickerList.map(m => {
+              const opts = this.plPickOptions(m);
+              if (!opts.length) return '';
+              const selKey = cfgP.sel[m.id];
+              const cur = selKey || (opts[0].market + ':' + opts[0].pick);
+              return `<div class="leg-picker-row">
+                <input type="checkbox" data-pick-mid="${U.esc(m.id)}" ${selKey ? 'checked' : ''}>
+                <div>
+                  <b style="font-size:12.5px">${U.esc(m.home)} <span class="muted">vs</span> ${U.esc(m.away)}</b>
+                  <div class="meta">${U.esc(m.league)} • ${U.fmtDay(m.start)} ${U.fmtTime(m.start)} WITA</div>
+                </div>
+                <select class="input" data-pick-sel="${U.esc(m.id)}" style="font-size:12px">
+                  ${opts.map(o => `<option value="${o.market}:${o.pick}" data-opt="${U.esc(JSON.stringify({ market: o.market, pick: o.pick, label: o.label, prob: o.prob, odds: o.odds, conf: o.conf }))}" ${cur === o.market + ':' + o.pick ? 'selected' : ''}>${U.esc(o.label)} • ${U.pct(o.prob, 0)} @${U.fmtOdds(o.odds)}</option>`).join('')}
+                </select>
+              </div>`;
+            }).join('')}
+          </div>` : UI.empty('ball', 'Belum ada laga mendatang', 'Tunggu jadwal baru masuk atau muat ulang halaman.')}
         </div>
 
         <div class="sec-head" style="margin-top:4px"><h2>${UI.icon('parlay', 19)} Kaki Tiket (${legs.length})</h2></div>
-        ${legs.length ? legs.map((l, i) => `
-          <div class="parlay-leg" style="margin-bottom:10px">
+        ${legs.length ? legs.map((l, i) => {
+          const a = cal[l.market] || cal._overall;
+          const adj = (a && a.n >= 5) ? Math.min(.95, Math.max(.02, l.prob * a.factor)) : l.prob;
+          const verdict = l.prob >= .7 ? ['Aman', 'green'] : l.prob >= .55 ? ['Waspada', 'gold'] : ['Berisiko', 'red'];
+          return `<div class="parlay-leg" style="margin-bottom:10px">
             <b class="mono" style="color:var(--accent)">${i + 1}</b>
             <div class="pick">
               <b>${U.esc(l.pickLabel)}</b>
               <span class="tiny muted">${U.esc(l.matchLabel)} • ${U.esc(l.league || '')}</span>
-              <span class="tiny">Probabilitas ${U.pct(l.prob, 0)} • conf ${l.conf}% ${l.ev > 0 ? `• <span style="color:var(--win)">EV +${(l.ev * 100).toFixed(1)}%</span>` : ''}</span>
+              <span class="tiny">Probabilitas ${U.pct(l.prob, 0)} • terkalibrasi ${U.pct(adj, 0)} <span class="badge ${verdict[1]}" style="margin-left:4px">${verdict[0]}</span></span>
             </div>
             <div class="mono" style="font-weight:800;font-size:16px">${U.fmtOdds(l.odds)}</div>
             <button class="rm" data-rm="${U.esc(l.matchId)}" title="Hapus kaki">${UI.icon('close', 13)}</button>
-          </div>`).join('')
-        : UI.empty('parlay', 'Tiket masih kosong', 'Gunakan pembangun otomatis di atas, atau tambahkan kaki dari halaman Value Bets / detail pertandingan.')}
+          </div>`;
+        }).join('')
+        : UI.empty('parlay', 'Tiket masih kosong', 'Gunakan pembangun otomatis, pilih laga sendiri di atas, atau tambahkan kaki dari halaman Value Bets / detail pertandingan.')}
       </div>
 
       <div>
@@ -4999,27 +5543,76 @@ Views.parlay = function () {
           <div class="card-title">${UI.icon('wallet', 18)} Ringkasan Tiket</div>
           <div class="row"><span>Jumlah kaki</span><b>${agg.n}</b></div>
           <div class="row"><span>Odds gabungan</span><b class="mono" style="color:var(--accent);font-size:17px">${U.fmtOdds(agg.combinedOdds)}</b></div>
-          <div class="row"><span>Probabilitas gabungan</span><b>${U.pct(agg.combinedProb, 1)}</b></div>
-          <div class="row"><span>Probabilitas setara fair</span><b class="mono">${U.fmtOdds(1 / Math.max(agg.combinedProb, 1e-9))}</b></div>
+          <div class="row"><span>Probabilitas gabungan (model)</span><b>${U.pct(agg.combinedProb, 1)}</b></div>
+          <div class="row"><span>Probabilitas terkalibrasi akurasi</span><b style="color:var(--accent2)">${U.pct(adjusted, 1)}</b></div>
+          <div class="row"><span>Odds fair setara</span><b class="mono">${U.fmtOdds(1 / Math.max(agg.combinedProb, 1e-9))}</b></div>
           <div class="row"><span>EV tiket</span><b style="color:${agg.ev >= 0 ? 'var(--win)' : 'var(--lose)'}">${(agg.ev * 100).toFixed(1)}%</b></div>
           <div class="row"><span>Stake disarankan (2% bankroll)</span><b>${U.idr(agg.suggestedStake)}</b></div>
           <div class="row"><span>Imbal hasil bila menang</span><b style="color:var(--gold)">${U.idr(agg.potentialReturn)}</b></div>
           <div style="display:grid;gap:8px;margin-top:14px">
             <button class="btn btn-primary block" id="pl-save">${UI.icon('check', 15)} Simpan Tiket</button>
             <button class="btn btn-ghost sm block" id="pl-copy">Salin ringkasan</button>
-            <button class="btn btn-ghost sm block" id="pl-csv">${UI.icon('export', 14)} Ekspor CSV</button>
+            <button class="btn-ghost sm btn block" id="pl-csv">${UI.icon('export', 14)} Ekspor CSV</button>
           </div>
         </div>`
       : `<div class="card">${UI.empty('parlay', 'Belum ada ringkasan', 'Tambahkan minimal 1 kaki untuk melihat odds gabungan, probabilitas, dan EV tiket.')}</div>`}
 
+        ${agg ? (() => {
+          const risk = agg.combinedProb >= .35 ? ['Realistis', 'green'] : agg.combinedProb >= .15 ? ['Moderat', 'gold'] : ['Agresif', 'red'];
+          const accNote = acc.total >= 5
+            ? `Model terpantau: tingkat keakuratan historis <b>${acc.hitRate}%</b> dari ${acc.total} pasar terevaluasi. Probabilitas tiap kaki dikalibrasi dengan rasio akurasi tersebut (rasio dibatasi 0.6–1.4 agar tidak ekstrem).`
+            : 'Pelacakan akurasi belum cukup data — simpan prediksi di halaman detail laga agar kalibrasi tiket makin akurat.';
+          return `<div class="card" style="margin-top:16px">
+            <div class="card-title">${UI.icon('accuracy', 18)} Analisa Tingkat Keakuratan & Kemenangan</div>
+            <table class="tbl" style="font-size:12.5px"><tbody>
+              <tr><td>Peringkat risiko tiket</td><td class="num"><span class="badge ${risk[1]}">${risk[0]}</span></td></tr>
+              <tr><td>Peluang menang (model murni)</td><td class="num"><b>${U.pct(agg.combinedProb, 1)}</b></td></tr>
+              <tr><td>Peluang menang (terkalibrasi akurasi historis)</td><td class="num"><b style="color:var(--accent)">${U.pct(adjusted, 1)}</b></td></tr>
+              <tr><td>Keakuratan historis model</td><td class="num">${acc.total ? acc.hitRate + '% (n=' + acc.total + ')' : '—'}</td></tr>
+              ${(() => { const mx = ['1x2', 'ou25', 'btts'].map(k => ({ k, v: (acc.byMarket || []).find(b => b.market === k) })).filter(x => x.v);
+                return mx.map(x => `<tr><td>Akurasi pasar ${({ '1x2': '1X2', ou25: 'O/U 2.5', btts: 'BTTS' })[x.k]}</td><td class="num">${x.v.rate}% (n=${x.v.total})</td></tr>`).join(''); })()}
+            </tbody></table>
+            <p class="tiny muted" style="margin-top:8px">${accNote}</p>
+          </div>`;
+        })() : ''}
+
         <div class="card" style="margin-top:16px">
-          <div class="card-title">${UI.icon('shield', 18)} Catatan Risiko Akumulator</div>
-          <p class="tiny muted" style="line-height:1.7">Probabilitas gabungan turun cepat seiring jumlah kaki: 4 kaki @70% hanya ≈ 24% peluang menang. Akumulator AI menyeimbangkan antara nilai EV dan peluang kemenangan — tetap gunakan stake kecil (1-2% bankroll) dan anggap parlay sebagai hiburan berbayar analisis, bukan strategi utama.</p>
+          <div class="card-title">${UI.icon('bookmark', 18)} Tiket Tersimpan (${savedParlays.length})</div>
+          ${savedParlays.length ? `
+            <div class="row" style="display:flex;gap:14px;margin-bottom:10px;flex-wrap:wrap">
+              <span class="badge green">Menang: ${spWon}</span>
+              <span class="badge red">Kalah: ${spLost}</span>
+              <span class="badge ${spWon + spLost ? (spWon / Math.max(spWon + spLost, 1) >= .5 ? 'green' : 'gold') : 'gray'}">Win-rate: ${spWon + spLost ? Math.round(spWon / (spWon + spLost) * 100) + '%' : '—'}</span>
+            </div>
+            <div style="display:grid;gap:8px;max-height:340px;overflow-y:auto">
+            ${savedParlays.slice(0, 20).map(p => {
+              const st = p.parlayStatus === 'menang' ? ['MENANG', 'green'] : p.parlayStatus === 'kalah' ? ['KALAH', 'red'] : ['BERJALAN', 'gold'];
+              const legsInfo = (p.parlayLegs || []);
+              const hitN = (p.legRes || []).filter(x => x.hit === true).length;
+              const missN = (p.legRes || []).filter(x => x.hit === false).length;
+              return `<div style="padding:10px 12px;border-radius:10px;background:rgba(255,255,255,.03);border:1px solid var(--stroke)">
+                <div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap">
+                  <span class="badge ${st[1]}">${st[0]}</span>
+                  <b style="font-size:12.5px;flex:1;min-width:150px">${U.esc(p.matchLabel)}</b>
+                  <span class="tiny muted">${p.savedAt ? U.fmtShort(p.savedAt) : ''}</span>
+                  <button class="rm" data-sp-rm="${U.esc(p.id)}" title="Hapus tiket" style="width:26px;height:26px;border-radius:8px;display:grid;place-items:center;background:var(--danger-soft);color:var(--danger);border:none;cursor:pointer">${UI.icon('close', 12)}</button>
+                </div>
+                <div class="tiny muted" style="margin-top:5px">${legsInfo.length} kaki • odds ${p.parlay && p.parlay.odds ? U.fmtOdds(p.parlay.odds) : '-'} • prob ${p.parlay && p.parlay.prob ? U.pct(p.parlay.prob, 1) : '-'}${missN ? ' • <span style="color:var(--lose)">' + missN + ' kaki gagal</span>' : (hitN ? ' • ' + hitN + '/' + legsInfo.length + ' kaki lolos' : '')}</div>
+                <div class="tiny" style="margin-top:4px;line-height:1.6">${legsInfo.map(l => `${l.hit === true ? '✅' : l.hit === false ? '❌' : '⏳'} ${U.esc(l.pickLabel || '')} <span class="muted">(${U.esc(l.matchLabel || '')})</span>`).join('<br>')}</div>
+              </div>`;
+            }).join('')}
+            </div>`
+          : '<p class="tiny muted">Belum ada tiket tersimpan — susun tiket lalu klik "Simpan Tiket". Tiket dinilai otomatis setelah seluruh laganya selesai.</p>'}
+        </div>
+
+        <div class="card" style="margin-top:16px">
+          <div class="card-title">${UI.icon('shield', 18)} Catatan Risiko Mix Parlay</div>
+          <p class="tiny muted" style="line-height:1.7">Probabilitas gabungan turun cepat seiring jumlah kaki: 8 kaki @70% hanya ≈ 5,7% peluang menang. Analisa di halaman ini adalah alat bantu statistik — tetap gunakan stake kecil (1-2% bankroll) dan anggap parlay sebagai hiburan berbayar analisis, bukan strategi utama.</p>
         </div>
       </div>
     </div>`;
 
-  /* interaksi */
+  /* interaksi: pembangun otomatis */
   U.$$('.segment [data-n]').forEach(b => b.addEventListener('click', () => { cfg.n = +b.dataset.n; Views.parlay(); }));
   U.$$('.segment [data-c]').forEach(b => b.addEventListener('click', () => { cfg.minConf = +b.dataset.c; Views.parlay(); }));
   const evChip = document.getElementById('pl-ev');
@@ -5029,39 +5622,94 @@ Views.parlay = function () {
     if (!Store.state.parlayLegs.length) return;
     UI.confirm('Kosongkan akumulator?', 'Seluruh kaki tiket akan dihapus.', () => { Store.clearParlay(); Views.parlay(); });
   });
-
   document.getElementById('pl-build').addEventListener('click', () => this.buildParlay());
 
+  /* interaksi: picker manual */
+  const qi = document.getElementById('plp-q');
+  qi.addEventListener('input', U.debounce(() => { cfgP.q = qi.value; Views.parlay(); document.getElementById('plp-q').focus(); }, 350));
+  U.$$('[data-pick-mid]').forEach(cb => cb.addEventListener('change', () => {
+    const mid = cb.dataset.pickMid;
+    if (cb.checked) {
+      const sel = document.querySelector('[data-pick-sel="' + mid + '"]');
+      cfgP.sel[mid] = sel ? sel.value : null;
+    } else delete cfgP.sel[mid];
+    const cnt = document.getElementById('plp-count');
+    if (cnt) cnt.textContent = Object.keys(cfgP.sel).length;
+  }));
+  U.$$('[data-pick-sel]').forEach(sel => sel.addEventListener('change', () => {
+    const mid = sel.dataset.pickSel;
+    cfgP.sel[mid] = sel.value;
+    const cb = document.querySelector('[data-pick-mid="' + mid + '"]');
+    if (cb && !cb.checked) { cb.checked = true; }
+    const cnt = document.getElementById('plp-count');
+    if (cnt) cnt.textContent = Object.keys(cfgP.sel).length;
+  }));
+  const addBtn = document.getElementById('plp-add');
+  if (addBtn) addBtn.addEventListener('click', () => {
+    const ids = Object.keys(cfgP.sel);
+    if (!ids.length) { UI.toast('Centang dulu laga yang ingin dimasukkan', 'warn', 'Mix Parlay'); return; }
+    let added = 0, skipped = 0;
+    for (const mid of ids) {
+      const m = Sources.matchById(mid);
+      if (!m) continue;
+      const opts = this.plPickOptions(m);
+      const val = cfgP.sel[mid];
+      const o = opts.find(x => x.market + ':' + x.pick === val) || opts[0];
+      if (!o) continue;
+      const ok = Store.addParlayLeg({
+        matchId: m.id, matchLabel: m.home + ' vs ' + m.away, market: o.market, pick: o.pick, pickLabel: o.label,
+        prob: o.prob, odds: o.odds, ev: +(o.prob * o.odds - 1).toFixed(3), conf: o.conf, league: m.league, kickoff: m.start,
+      });
+      if (ok) added++; else skipped++;
+    }
+    cfgP.sel = {};
+    Store.save();
+    UI.toast(added + ' kaki masuk tiket' + (skipped ? ' (' + skipped + ' dilewati — laga sudah ada / kuota 20 penuh)' : ''), added ? 'success' : 'warn', 'Mix Parlay');
+    Views.parlay();
+  });
+
+  /* interaksi: simpan / salin / csv tiket */
   if (agg) {
     document.getElementById('pl-save').addEventListener('click', () => {
       Store.savePrediction({
-        matchId: 'parlay_' + U.uid(), matchLabel: 'AKUMULATOR (' + agg.n + ' kaki, odds ' + U.fmtOdds(agg.combinedOdds) + ')',
-        kickoff: legs[0] && legs[0].kickoff, league: 'Akumulator', picks: legs.map(l => ({ market: l.market, label: l.pickLabel, prob: l.prob })),
+        matchId: 'parlay_' + U.uid(), matchLabel: 'MIX PARLAY ' + agg.n + ' KAKI (odds ' + U.fmtOdds(agg.combinedOdds) + ')',
+        kickoff: legs[0] && legs[0].kickoff, league: 'Mix Parlay', picks: legs.map(l => ({ market: l.market, label: l.pickLabel, prob: l.prob })),
         confidence: Math.round(agg.combinedProb * 100), isParlay: true,
         parlay: { odds: agg.combinedOdds, prob: agg.combinedProb, stake: agg.suggestedStake },
+        parlayLegs: legs.map(l => ({ matchId: l.matchId, matchLabel: l.matchLabel, market: l.market, pick: l.pick, pickLabel: l.pickLabel, prob: l.prob, odds: l.odds })),
       });
-      UI.toast('Tiket akumulator disimpan ke riwayat', 'success', 'Akumulator');
+      UI.toast('Tiket mix parlay disimpan — status & penilaian hasil tampil di kartu Tiket Tersimpan', 'success', 'Mix Parlay');
+      Views.parlay();
     });
     document.getElementById('pl-copy').addEventListener('click', async () => {
-      const txt = `FootIQ AI — Akumulator ${agg.n} kaki\nOdds gabungan: ${U.fmtOdds(agg.combinedOdds)} | Peluang: ${U.pct(agg.combinedProb, 1)} | EV ${(agg.ev * 100).toFixed(1)}%\n` +
+      const txt = `FootIQ AI — Mix Parlay ${agg.n} kaki\nOdds gabungan: ${U.fmtOdds(agg.combinedOdds)} | Peluang model: ${U.pct(agg.combinedProb, 1)} | terkalibrasi: ${U.pct(adjusted, 1)} | EV ${(agg.ev * 100).toFixed(1)}%\n` +
         legs.map((l, i) => `${i + 1}. ${l.pickLabel} @${U.fmtOdds(l.odds)} (${l.matchLabel})`).join('\n');
       const ok = await U.copyText(txt);
       UI.toast(ok ? 'Ringkasan tiket tersalin ke clipboard' : 'Gagal menyalin', ok ? 'success' : 'error');
     });
-    document.getElementById('pl-csv').addEventListener('click', () => this.dlCSV('footiq-akumulator.csv', legs, [
+    document.getElementById('pl-csv').addEventListener('click', () => this.dlCSV('footiq-mix-parlay.csv', legs, [
       { label: 'No', get: (r, i) => i + 1, key: 'i' },
       { label: 'Pilihan', key: 'pickLabel' },
       { label: 'Pertandingan', key: 'matchLabel' },
       { label: 'Liga', key: 'league' },
       { label: 'Odds', key: 'odds' },
       { label: 'Probabilitas', get: r => (r.prob * 100).toFixed(1) + '%', key: 'prob' },
+      { label: 'Terkalibrasi', get: r => { const c = cal[r.market] || cal._overall; const adj = (c && c.n >= 5) ? Math.min(.95, Math.max(.02, r.prob * c.factor)) : r.prob; return (adj * 100).toFixed(1) + '%'; }, key: 'adj' },
       { label: 'Confidence', key: 'conf' },
       { label: 'EV', get: r => (r.ev * 100).toFixed(1) + '%', key: 'ev' },
     ]));
   }
+
+  /* interaksi: hapus tiket tersimpan */
+  U.$$('[data-sp-rm]').forEach(b => b.addEventListener('click', () => {
+    UI.confirm('Hapus tiket tersimpan?', 'Tiket dihapus dari riwayat dan tidak ikut statistik win-rate.', () => {
+      Store.removePrediction(b.dataset.spRm);
+      Views.parlay();
+    });
+  }));
 };
 
-/* ---------- algoritma pembangun parlay ---------- */
+/* ---------- algoritma pembangun parlay (event besar dulu) ---------- */
 Views.buildParlay = function () {
   const cfg = this._pl;
   const btn = document.getElementById('pl-build');
@@ -5069,7 +5717,10 @@ Views.buildParlay = function () {
   setTimeout(() => {
     try {
       const candidates = [];
-      const matches = Sources.allUpcomingFallback().slice(0, 35);
+      const pop = FOOTIQ_CONFIG.popular;
+      const matches = Sources.allUpcomingFallback()
+        .filter(m => pop ? pop.matchOK(m) : true)
+        .slice(0, 35);
       for (const m of matches) {
         let p;
         try { p = AIE.predict(m); } catch (e) { continue; }
@@ -5095,12 +5746,132 @@ Views.buildParlay = function () {
         prob: c.prob, odds: +c.odds, ev: +(c.prob * c.odds - 1).toFixed(3), conf: c.conf, league: c.league, kickoff: c.match.start,
       }));
       Store.save();
-      UI.toast(picked.length + ' kaki tersusun dengan EV gabungan terbaik', 'success', 'Akumulator AI');
+      UI.toast(picked.length + ' kaki tersusun dengan EV gabungan terbaik', 'success', 'Mix Parlay AI');
       Views.parlay();
     } finally {
       btn.disabled = false; btn.innerHTML = UI.icon('brain', 15) + ' Bangun Akumulator';
     }
   }, 30);
+};
+
+
+/* ================================================================
+   KLASMEN LIGA POPULER — peringkat & poin dari event besar saja
+   (data real LiveScore via edge function, tanpa kuota API)
+   ================================================================ */
+Views._stg = { key: 'epl' };
+
+Views.standings = async function () {
+  const page = document.getElementById('page');
+  const cfg = this._stg;
+  const stages = (FOOTIQ_CONFIG.popular || {}).stages || [];
+  const cur = stages.find(s => s.key === cfg.key) || stages[0];
+
+  page.innerHTML = `
+    ${UI.pageHead('Klasemen Liga Populer', 'Peringkat, poin, selisih gol, dan form tim dari event besar saja — liga kecil & divisi bawahan tidak dimuat. Data real musim berjalan dari edge function Flashscore.', UI.srcNote())}
+    <div class="pill-row" style="margin-bottom:14px">
+      ${stages.map(s => `<span class="chip ${cfg.key === s.key ? 'on' : ''}" data-st="${s.key}">${s.flag} ${s.name}</span>`).join('')}
+    </div>
+    <div id="st-table">${UI.skeleton(6)}</div>`;
+
+  U.$$('.chip[data-st]').forEach(ch => ch.addEventListener('click', () => { cfg.key = ch.dataset.st; Views.standings(); }));
+
+  const box = document.getElementById('st-table');
+  const st = await Sources.loadFsStage(cur.key);
+  const rows = st ? Sources.fsRowsFor(cur.key) : null;
+
+  if (rows && rows.length) {
+    box.innerHTML = `
+      <div class="tbl-wrap"><table class="tbl">
+        <thead><tr><th>#</th><th>Tim</th><th class="num">Main</th><th class="num">W</th><th class="num">D</th><th class="num">L</th><th class="num">GM</th><th class="num">GK</th><th class="num">SG</th><th class="num">Poin</th><th>Form</th></tr></thead>
+        <tbody>${rows.map(r => `<tr class="clickable" onclick="Router.go('compare?q=${encodeURIComponent(r.name)}')">
+          <td class="muted mono">${r.pos}</td>
+          <td><b>${U.esc(r.name)}</b></td>
+          <td class="num">${r.P}</td>
+          <td class="num">${r.W}</td>
+          <td class="num">${r.D}</td>
+          <td class="num">${r.L}</td>
+          <td class="num">${r.GF}</td>
+          <td class="num">${r.GA}</td>
+          <td class="num mono">${r.GD > 0 ? '+' : ''}${r.GD}</td>
+          <td class="num"><b style="color:var(--accent)">${r.Pts}</b></td>
+          <td>${UI.formDots(r.form)}</td>
+        </tr>`).join('')}</tbody>
+      </table></div>
+      <p class="tiny muted" style="margin-top:8px">Sumber: klasemen musim berjalan ${U.esc(cur.name)} (${U.esc(cur.countryName)}) via edge function Flashscore • diperbarui ${st.fetchedAt ? U.fmtShort(st.fetchedAt) : '-'} WITA • cache 30 menit. W = menang, D = seri, L = kalah, GM = gol masuk, GK = gol kebobolan, SG = selisih gol.</p>`;
+  } else {
+    /* fallback: klasemen RapidAPI/demo seperti Pusat Liga */
+    const t = StatsE.withPpg(StatsE.table(cur.key));
+    box.innerHTML = t.length ? `
+      <div class="tbl-wrap"><table class="tbl">
+        <thead><tr><th>#</th><th>Tim</th><th class="num">Main</th><th class="num">Poin</th><th class="num">P/L</th></tr></thead>
+        <tbody>${t.map(r => `<tr><td class="muted mono">${r.pos}</td><td><b>${U.esc(r.name)}</b></td><td class="num">${r.P}</td><td class="num"><b>${r.Pts}</b></td><td class="num">${r.ppg}</td></tr>`).join('')}</tbody>
+      </table></div>
+      <p class="tiny muted" style="margin-top:8px">Klasemen sumber cadangan (RapidAPI/demo) — rute /stage edge function belum terdeploy atau liga ini belum punya data stage.</p>`
+    : UI.empty('league', 'Klasemen belum tersedia', 'Pastikan edge function flashscore-api versi terbaru (dengan rute /stage) sudah dideploy, lalu muat ulang.');
+  }
+};
+
+/* ================================================================
+   PREDIKSI AI — kumpulan prediksi dari berbagai sumber analitik
+   utk event besar mendatang, diurutkan confidence tertinggi
+   ================================================================ */
+Views.prediksi = function () {
+  const page = document.getElementById('page');
+  const acc = StatsE.accuracy();
+  const pop = FOOTIQ_CONFIG.popular;
+
+  const ups = Sources.upcoming().filter(m => pop ? pop.matchOK(m) : true);
+  const rows = U.sortBy(ups, 'start').slice(0, 30)
+    .map(m => { try { return { m, p: AIE.predict(m) }; } catch (e) { return null; } })
+    .filter(Boolean)
+    .sort((a, b) => b.p.confidence - a.p.confidence);
+
+  page.innerHTML = `
+    ${UI.pageHead('Prediksi AI — Konsensus Multi-Sumber', 'Kumpulan prediksi untuk event besar mendatang: ensemble model statistik (Poisson GF/GA real), rating kekuatan tim, kalibrasi konsensus odds bookmaker, dan histori musim. Diurutkan dari confidence tertinggi.', UI.srcNote())}
+    <div class="grid g4">
+      <div class="kpi"><div class="ico green">${UI.icon('accuracy', 20)}</div><div><b>${acc.hitRate !== null ? acc.hitRate + '%' : '—'}</b><span>akurasi historis model</span></div></div>
+      <div class="kpi"><div class="ico blue">${UI.icon('chart', 20)}</div><div><b>${acc.total}</b><span>pasar terevaluasi</span></div></div>
+      <div class="kpi"><div class="ico gold">${UI.icon('ball', 20)}</div><div><b>${rows.length}</b><span>laga populer diprediksi</span></div></div>
+      <div class="kpi"><div class="ico red">${UI.icon('fire', 20)}</div><div><b>${rows.filter(r => r.p.confidence >= 70).length}</b><span>prediksi confidence 70%+</span></div></div>
+    </div>
+    <div class="card" style="margin-top:14px">
+      <div class="card-title">${UI.icon('brain', 18)} Sumber Prediksi yang Digabungkan</div>
+      <div class="grid g2">
+        <div style="padding:9px 12px;border-radius:10px;background:rgba(255,255,255,.03);border:1px solid var(--stroke)"><b style="font-size:12.5px">1. Model Poisson Statistik</b><div class="tiny muted" style="margin-top:3px">distribusi gol dari serang/PERTAHANAN real musim berjalan (LiveScore)</div></div>
+        <div style="padding:9px 12px;border-radius:10px;background:rgba(255,255,255,.03);border:1px solid var(--stroke)"><b style="font-size:12.5px">2. Rating Kekuatan Tim</b><div class="tiny muted" style="margin-top:3px">kekuatan relatif dari poin per laga klasemen</div></div>
+        <div style="padding:9px 12px;border-radius:10px;background:rgba(255,255,255,.03);border:1px solid var(--stroke)"><b style="font-size:12.5px">3. Konsensus Pasar Bookmaker</b><div class="tiny muted" style="margin-top:3px">odds rata-rata SharpAPI 87+ sportsbook (sumber paling kalibrasi) — bila laga ter-cover</div></div>
+        <div style="padding:9px 12px;border-radius:10px;background:rgba(255,255,255,.03);border:1px solid var(--stroke)"><b style="font-size:12.5px">4. Historis & Form</b><div class="tiny muted" style="margin-top:3px">H2H musim, form 5 laga, BTTS/Over rate (halaman H2H laga)</div></div>
+      </div>
+      <p class="tiny muted" style="margin-top:8px">Akurasi tiap sumber dipantau otomatis di halaman <a href="#/accuracy" style="color:var(--accent)">Akurasi AI</a> — prediksi tersimpan dinilai setelah laga selesai.</p>
+    </div>
+    <div class="sec-head"><h2>${UI.icon('ball', 19)} Prediksi Event Besar Mendatang</h2></div>
+    <div style="display:grid;gap:10px">
+      ${rows.length ? rows.map(({ m, p }) => {
+        const cons = p.consensus || Sources.consensusFor(m);
+        const top = p.picks[0];
+        const ou = p.markets['ou25'], bt = p.markets['btts'];
+        const statPath = String(p.dataSource || '').includes('statistik');
+        const realStat = !!(Sources.fsTeamMeta(m.home) && Sources.fsTeamMeta(m.away));
+        const statLabel = realStat ? 'statistik LiveScore' : statPath ? 'statistik demo' : 'rating tim';
+        return `<div class="match-row">
+          <div class="teams" style="flex:1" onclick="Router.go('match/${encodeURIComponent(m.id)}')">
+            <div class="team-line"><span><b>${U.esc(m.home)}</b> <span class="muted">vs</span> <b>${U.esc(m.away)}</b></span><span class="tiny muted" style="margin-left:auto">${U.fmtDay(m.start)} ${U.fmtTime(m.start)} WITA</span></div>
+            <div class="meta tiny muted">${U.esc(m.flag || '⚽')} ${U.esc(m.league)} • rekomendasi: <b style="color:var(--accent)">${top ? U.esc(top.label) : '-'}</b> (${top ? U.pct(top.prob, 0) : '-'}) • O2.5 ${U.pct(ou.over, 0)} • BTTS ${U.pct(bt.yes, 0)}</div>
+            <div class="meta tiny" style="margin-top:4px">
+              <span class="badge ${realStat ? 'green' : statPath ? 'gray' : 'gray'}">${statLabel}</span>
+              ${cons && cons.live ? `<span class="badge green" style="margin-left:4px">pasar ${U.esc(cons.book || '')}</span>` : ''}
+              <span class="badge gray" style="margin-left:4px">histori</span>
+            </div>
+          </div>
+          <div style="text-align:center;min-width:86px">
+            ${UI.confPill(p.confidence)}
+            <div class="tiny muted" style="margin-top:3px">confidence</div>
+          </div>
+        </div>`;
+      }).join('')
+      : UI.empty('ball', 'Belum ada laga populer mendatang', 'Jadwal event besar masuk otomatis dari edge function Flashscore — coba muat ulang beberapa saat lagi.')}
+    </div>`;
 };
 
 
@@ -6264,7 +7035,9 @@ Views.settings = function () {
   R('/live', () => Views.live(), { title: 'Live' });
   R('/odds', () => Views.odds(), { title: 'Odds & Bandar' });
   R('/value', () => Views.value(), { title: 'Value Bets' });
-  R('/parlay', () => Views.parlay(), { title: 'Akumulator AI' });
+  R('/prediksi', () => Views.prediksi(), { title: 'Prediksi AI' });
+  R('/parlay', () => Views.parlay(), { title: 'Mix Parlay AI' });
+  R('/standings', () => Views.standings(), { title: 'Klasemen Liga Populer' });
   R('/trends', () => Views.trends(), { title: 'Tren & Streak' });
   R('/compare', () => Views.compare(), { title: 'Banding Tim' });
   R('/simulator', () => Views.simulator(), { title: 'Simulator' });
