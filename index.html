@@ -790,7 +790,7 @@ table.tbl{width:100%;border-collapse:collapse;font-size:13px}
 'use strict';
 
 const FOOTIQ_CONFIG = {
-  version: '4.0.0',
+  version: '4.1.0',   /* v5.1: fix timeout/abort edge function + anti-freeze render */
   buildDate: '2026-12-21',
   brand: 'FootIQ AI',
   tagline: 'Prediksi Sepak Bola Cerdas Berbasis AI',
@@ -1137,23 +1137,40 @@ const U = {
   /* ---------- Statistik ---------- */
   mean(arr) { return arr.length ? U.sum(arr) / arr.length : 0; },
   std(arr) { const m = U.mean(arr); return Math.sqrt(U.mean(arr.map(x => (x - m) ** 2))); },
-  factorial(n) { let r = 1; for (let i = 2; i <= n; i++) r *= i; return r; },
+  /* tabel faktorial (dipakai Poisson ribuan kali per render — hindari loop ulang) */
+  _facts: [1, 1, 2, 6, 24, 120, 720, 5040, 40320, 362880, 3628800],
+  factorial(n) { return this._facts[n] !== undefined ? this._facts[n] : (() => { let r = 1; for (let i = 2; i <= n; i++) r *= i; return r; })(); },
   poisson(k, lambda) { return Math.exp(-lambda) * Math.pow(lambda, k) / U.factorial(k); },
 
-  /* ---------- Fetch dengan timeout ---------- */
+  /* ---------- Fetch dengan timeout ----------
+     Batas default 20 detik (cold start Deno + upstream lambat).
+     Abort dari timer dipetakan ke pesan ramah — BUKAN DOMException mentah
+     "signal is aborted without reason" yang muncul di toast sebelumnya. */
   async fetchJSON(url, opts) {
     opts = opts || {};
     const ctl = new AbortController();
-    const timer = setTimeout(() => ctl.abort(), opts.timeout || 12000);
+    const tmo = opts.timeout || 20000;
+    const timer = setTimeout(() => ctl.abort(), tmo);
     try {
-      const res = await fetch(url, {
-        method: opts.method || 'GET',
-        headers: opts.headers || {},
-        body: opts.body ? JSON.stringify(opts.body) : undefined,
-        signal: ctl.signal,
-        cache: 'no-store',
-      });
-      const text = await res.text();
+      let res, text;
+      try {
+        res = await fetch(url, {
+          method: opts.method || 'GET',
+          headers: opts.headers || {},
+          body: opts.body ? JSON.stringify(opts.body) : undefined,
+          signal: ctl.signal,
+          cache: 'no-store',
+        });
+        text = await res.text();
+      } catch (netErr) {
+        /* dibatalkan oleh timer timeout (atau jaringan putus) -> pesan jelas */
+        if (ctl.signal.aborted) {
+          const err = new Error('Waktu tunggu habis (' + Math.round(tmo / 1000) + ' dtk) — jaringan/edge function lambat');
+          err.timeout = true; err.aborted = true;
+          throw err;
+        }
+        throw netErr;
+      }
       let data = null;
       try { data = JSON.parse(text); } catch (e) { data = { _raw: text }; }
       if (!res.ok) {
@@ -1197,6 +1214,19 @@ const U = {
   },
   /* cek apakah object kosong */
   isEmpty(o) { return !o || Object.keys(o).length === 0; },
+  /* normalisasi nama tim/liga — hasil di-cache Map (dipanggil ribuan kali per
+     render sebelumnya tanpa cache -> freeze; kini 1x NFD per nama unik) */
+  _normCache: new Map(),
+  normName(s) {
+    const k = String(s || '');
+    let v = this._normCache.get(k);
+    if (v === undefined) {
+      v = k.toLowerCase().normalize('NFD').replace(/[\u0300-\u036f]/g, '').replace(/[^a-z0-9]/g, '');
+      if (this._normCache.size > 4000) this._normCache.clear();
+      this._normCache.set(k, v);
+    }
+    return v;
+  },
   /* label confidence */
   confLabel(c) {
     if (c >= 80) return { label: 'Sangat Tinggi', cls: 'veryhigh' };
@@ -1919,16 +1949,26 @@ const API = {
       /* header auth Supabase: wajib bila verify_jwt aktif, tidak mengganggu bila tidak */
       const headers = {};
       if (sb && sb.anonKey) { headers['apikey'] = sb.anonKey; headers['Authorization'] = 'Bearer ' + sb.anonKey; }
-      try {
-        const data = await U.fetchJSON(cfg.baseUrl + path + '?sport=football' + (qs ? '&' + qs : ''), { timeout: timeout || 6000, headers });
-        API.status.flashscore.ok = true; API.status.flashscore.state = 'live';
-        API.status.flashscore.lastOk = new Date().toISOString(); API.status.flashscore.lastError = null;
-        return data;
-      } catch (e) {
-        API.status.flashscore.ok = false; API.status.flashscore.state = 'error';
-        API.status.flashscore.lastError = e.message || String(e);
-        throw e;
+      const tmo = timeout || 20000;   /* >= 20 dtk: cold start Deno + upstream LiveScore lambat */
+      let lastErr = null;
+      for (let att = 0; att < 2; att++) {
+        try {
+          const data = await U.fetchJSON(cfg.baseUrl + path + '?sport=football' + (qs ? '&' + qs : ''), { timeout: tmo, headers });
+          API.status.flashscore.ok = true; API.status.flashscore.state = 'live';
+          API.status.flashscore.lastOk = new Date().toISOString(); API.status.flashscore.lastError = null;
+          return data;
+        } catch (e) {
+          lastErr = e;
+          API.status.flashscore.ok = false; API.status.flashscore.state = 'error';
+          API.status.flashscore.lastError = e.message || String(e);
+          /* 1x coba ulang hanya utk timeout/jaringan (bukan HTTP 4xx dari server);
+             cold start edge function sering gagal di percobaan pertama */
+          const transient = e.timeout || e.aborted || /fetch|network|lambat|habis/i.test(String(e.message || ''));
+          if (att === 0 && transient) { await U.sleep(1200); continue; }
+          break;
+        }
       }
+      throw lastErr;
     },
     async fetchMatches(date) {
       const d = await this._get('/matches', null, date ? 'date=' + date : null);
@@ -1939,7 +1979,7 @@ const API = {
       return (d && d.competitions) || [];
     },
     async liveUpdates() {
-      const d = await this._get('/matches/live-updates', 5000);
+      const d = await this._get('/matches/live-updates', 12000);
       /* edge function boleh balas {updates:[...]} (ringan) ATAU {competitions:[...]}
          (bentuk penuh) — ratakan ke daftar objek laga sebelum dipakai polling */
       if (d && Array.isArray(d.updates)) return d.updates;
@@ -1965,7 +2005,7 @@ const API = {
       if (sb && sb.anonKey) { headers['apikey'] = sb.anonKey; headers['Authorization'] = 'Bearer ' + sb.anonKey; }
       const data = await U.fetchJSON(
         cfg.baseUrl + '/stage?country=' + encodeURIComponent(country) + '&comp=' + encodeURIComponent(comp),
-        { timeout: 12000, headers });
+        { timeout: 25000, headers });
       if (data && data.stage) {
         try { localStorage.setItem(ck, JSON.stringify({ at: Date.now(), data })); } catch (e) { /* kuota localStorage penuh */ }
       }
@@ -2172,8 +2212,11 @@ const Sources = {
   /* ---------- Flashscore scraper lokal: jadwal & skor live ---------- */
   fsMatches: [],
   fsLoading: true,           /* indikator loading utama */
-  _fsErrToast: false,        /* toast error hanya sekali */
+  _fsErrToast: false,        /* toast error hanya sekali per kejadian gagal */
+  _fsBusy: false,            /* cegah 3 request tumpang-tindih saat jaringan lambat */
   async loadFs() {
+    if (this._fsBusy) return;
+    this._fsBusy = true;
     try {
       const comps = await API.fs.fetchMatches();
       let norm = API.fs.normCompetitions(comps);
@@ -2192,6 +2235,7 @@ const Sources = {
       }
       this.fsMatches = norm;
       this.fsLoading = false;
+      this._fsErrToast = false;   /* sukses: toast boleh muncul lagi jika nanti benar-benar gagal */
       this.mergeFsMatches();
       this.fsStartPolling();
     } catch (e) {
@@ -2201,6 +2245,8 @@ const Sources = {
         this._fsErrToast = true;
         setTimeout(() => UI.toast('Flashscore tidak terhubung (' + U.esc(e.message) + '). Pastikan edge function "flashscore-api" sudah dideploy — aplikasi tetap memakai sumber data lain.', 'warn', 'Flashscore'), 1500);
       }
+    } finally {
+      this._fsBusy = false;
     }
   },
   mergeFsMatches() {
@@ -2272,6 +2318,7 @@ const Sources = {
      menaikkan mesin prediksi ke jalur statistik, H2H & statistik real. */
   fsStage: {},
   fsStageLoading: {},
+  _fsRowsCache: {},        /* key -> baris klasemen terpetakan (bangun sekali per stage) */
 
   /* muat stage liga-liga populer secara paralel (klasemen + riwayat utk prediksi/H2H) */
   async loadFsStages() {
@@ -2289,6 +2336,7 @@ const Sources = {
         const d = await API.fs.stage(cfg.country, cfg.comp, force ? 0 : undefined);
         if (d && d.stage) {
           this.fsStage[key] = Object.assign({ meta: cfg }, d);
+          delete this._fsRowsCache[key];   /* data baru -> bangun ulang cache/indeks */
           this.emit();
           return this.fsStage[key];
         }
@@ -2304,14 +2352,18 @@ const Sources = {
     return job;
   },
 
-  /* baris klasemen terpetakan (bentuk sama dgn mapRffStanding/DEMO) + form dari riwayat */
+  /* baris klasemen terpetakan (bentuk sama dgn mapRffStanding/DEMO) + form dari riwayat.
+     Hasil DI-CACHE per stage + indeks nama ternormalisasi dibangun sekali:
+     sebelum patch ini setiap panggilan fsTeamMeta/fsH2H mengulang pencocokan
+     fuzzy ratusan ribu kali -> freeze beberapa detik saat klik menu. */
   fsRowsFor(key) {
     const st = this.fsStage[key];
     if (!st || !st.standings || !st.standings.length) return null;
+    if (this._fsRowsCache[key]) return this._fsRowsCache[key];
     const tbl = st.standings[0];
     const evs = (st.events || []).filter(e => e && e.status === 'finished' && e.home_score != null)
       .sort((a, b) => new Date(b.start_time) - new Date(a.start_time));
-    return (tbl.rows || []).map(r => {
+    const rows = (tbl.rows || []).map(r => {
       const ppg = r.pld ? +(r.pts / r.pld).toFixed(2) : 0;
       const mine = evs.filter(e => nameEq(e.home.name, r.name) || nameEq(e.away.name, r.name));
       const form = [];
@@ -2327,38 +2379,62 @@ const Sources = {
         ppg, rating: Math.round(52 + ppg * 10), color: U.strColor(r.name), form,
       };
     });
+    /* pra-hitung nama ternormalisasi (baris + event musim) utk pencocokan murah */
+    for (const r of rows) r._nn = U.normName(r.name);
+    st._evN = (st.events || []).map(e => ({
+      e,
+      h: U.normName(e && e.home && e.home.name),
+      a: U.normName(e && e.away && e.away.name),
+    })).filter(x => x.h || x.a);
+    this._fsRowsCache[key] = rows;
+    return rows;
   },
 
-  /* meta tim real dari seluruh stage yang sudah termuat (pencocokan nama fuzzy) */
+  /* pencocokan nama murah atas string SUDAH ternormalisasi (semantik sama dgn nameEq) */
+  _nnEq(x, y) {
+    if (!x || !y) return false;
+    if (x === y) return true;
+    return x.length >= 5 && y.length >= 5 && (x.includes(y) || y.includes(x));
+  },
+
+  /* meta tim real dari seluruh stage yang sudah termuat (pencocokan nama, versi cepat) */
   fsTeamMeta(teamName) {
     if (!teamName) return null;
+    const nn = U.normName(teamName);
+    if (!nn) return null;
     for (const key of Object.keys(this.fsStage)) {
       const rows = this.fsRowsFor(key) || [];
-      const hit = rows.find(r => nameEq(r.name, teamName));
+      const hit = rows.find(r => this._nnEq(r._nn || U.normName(r.name), nn));
       if (hit) return hit;
     }
     return null;
   },
 
-  /* H2H + statistik musim real utk satu laga (dari seluruh stage termuat) */
+  /* H2H + statistik musim real utk satu laga (dari seluruh stage termuat).
+     Memakai nama ternormalisasi pra-hitung per stage (_evN) — tanpa NFD berulang. */
   fsH2H(m) {
+    const nh = U.normName(m.home), na = U.normName(m.away);
+    const isHn = x => this._nnEq(x, nh), isAn = x => this._nnEq(x, na);
     const meet = [], hist = { h: [], a: [] };
     for (const key of Object.keys(this.fsStage)) {
       const st = this.fsStage[key];
-      for (const e of (st.events || [])) {
+      if (!st._evN) this.fsRowsFor(key);   /* bangun indeks bila belum ada */
+      for (const t of (st._evN || [])) {
+        const e = t.e;
         if (!e || e.home_score == null || e.status !== 'finished') continue;
-        const hm = nameEq(e.home.name, m.home) || nameEq(e.away.name, m.home);
-        const am = nameEq(e.home.name, m.away) || nameEq(e.away.name, m.away);
+        const hm = isHn(t.h) || isHn(t.a);
+        const am = isAn(t.h) || isAn(t.a);
         if (hm && am) meet.push({ date: e.start_time, home: e.home.name, away: e.away.name, score: { h: e.home_score, a: e.away_score }, league: st.meta.name });
-        if (hm) hist.h.push(e);
-        if (am) hist.a.push(e);
+        if (hm) hist.h.push(t);
+        if (am) hist.a.push(t);
       }
     }
     meet.sort((x, y) => new Date(y.date) - new Date(x.date));
-    const formRes = (list, teamName, n) => list
-      .sort((x, y) => new Date(y.start_time) - new Date(x.start_time)).slice(0, n || 5)
-      .map(e => {
-        const isH = nameEq(e.home.name, teamName);
+    const formRes = (list, teamNn, n) => list
+      .sort((x, y) => new Date(y.e.start_time) - new Date(x.e.start_time)).slice(0, n || 5)
+      .map(t => {
+        const e = t.e;
+        const isH = this._nnEq(t.h, teamNn);
         const my = isH ? e.home_score : e.away_score, opp = isH ? e.away_score : e.home_score;
         return { res: my > opp ? 'W' : my === opp ? 'D' : 'L', my, opp, date: e.start_time, match: { home: e.home.name, away: e.away.name, score: { h: e.home_score, a: e.away_score }, league: '' } };
       });
@@ -2366,8 +2442,9 @@ const Sources = {
       const n = list.length;
       if (!n) return null;
       let gf = 0, ga = 0, btts = 0, o25 = 0;
-      for (const e of list) {
-        const isH = nameEq(e.home.name, m.home);
+      for (const t of list) {
+        const e = t.e;
+        const isH = this._nnEq(t.h, nh);
         const my = isH ? e.home_score : e.away_score, opp = isH ? e.away_score : e.home_score;
         gf += my; ga += opp;
         if (my > 0 && opp > 0) btts++;
@@ -2377,13 +2454,13 @@ const Sources = {
     };
     let aw = 0, bw = 0, dr = 0;
     for (const r of meet) {
-      const hIsM = nameEq(r.home, m.home);
+      const hIsM = this._nnEq(U.normName(r.home), nh);
       const mh = hIsM ? r.score.h : r.score.a, ma = hIsM ? r.score.a : r.score.h;
       if (mh > ma) aw++; else if (mh < ma) bw++; else dr++;
     }
     return {
       meetings: meet.slice(0, 8), aw, bw, dr,
-      formH: formRes(hist.h, m.home, 5), formA: formRes(hist.a, m.away, 5),
+      formH: formRes(hist.h, nh, 5), formA: formRes(hist.a, na, 5),
       aggH: agg(hist.h), aggA: agg(hist.a),
       metaH: this.fsTeamMeta(m.home), metaA: this.fsTeamMeta(m.away),
     };
@@ -2653,30 +2730,51 @@ const AIE = {
     return { lh: +lh.toFixed(3), la: +la.toFixed(3), path };
   },
 
-  /* kalibrasi lambda agar mendekati probabilitas implisit pasar */
+  /* kalibrasi lambda agar mendekati probabilitas implisit pasar.
+     Pencarian 2 FASE (kasar langkah 0.30, lalu halus 0.05 di sekitar kandidat
+     terbaik): ~370 evaluasi vs ~4.600 sebelumnya — 12x lebih cepat, presisi
+     sama (±0.025). Ini penyebab utama freeze di halaman Prediksi/Parlay. */
   fitToOdds(lh0, la0, cons) {
     const ph = cons.h ? (1 / cons.h) : .4, pd = cons.d ? (1 / cons.d) : .27, pa = cons.a ? (1 / cons.a) : .33;
     const s = ph + pd + pa;
     const target = [ph / s, pd / s, pa / s];
+    const errAt = (lh, la) => {
+      const m = this.matrix(lh, la);
+      return (m.pH - target[0]) ** 2 + (m.pD - target[1]) ** 2 + (m.pA - target[2]) ** 2;
+    };
     let best = { lh: lh0, la: la0, err: 1e9 };
-    for (let lh = .15; lh <= 4.2; lh += .06) {
-      for (let la = .15; la <= 4.2; la += .06) {
-        const m = this.matrix(lh, la);
-        const e = (m.pH - target[0]) ** 2 + (m.pD - target[1]) ** 2 + (m.pA - target[2]) ** 2;
+    for (let lh = .15; lh <= 4.2; lh += .3) {
+      for (let la = .15; la <= 4.2; la += .3) {
+        const e = errAt(lh, la);
         if (e < best.err) best = { lh, la, err: e };
       }
     }
-    return best;
+    const lo = (v) => Math.max(.15, v - .3), hi = (v) => Math.min(4.2, v + .3);
+    for (let lh = lo(best.lh); lh <= hi(best.lh); lh += .05) {
+      for (let la = lo(best.la); la <= hi(best.la); la += .05) {
+        const e = errAt(lh, la);
+        if (e < best.err) best = { lh, la, err: e };
+      }
+    }
+    return { lh: best.lh, la: best.la, err: best.err };
   },
 
-  /* matriks skor 9x9 */
+  /* matriks skor 9x9 — hasil DI-CACHE per pasangan lambda (fitToOdds memanggil
+     ini ratusan kali per prediksi; tanpa cache -> freeze beberapa detik) */
+  _mxC: new Map(),
   matrix(lh, la) {
+    const ck = lh.toFixed(3) + '|' + la.toFixed(3);
+    const hit = this._mxC.get(ck);
+    if (hit) return hit;
     const N = this.MAXG + 1;
     const g = [];
     for (let i = 0; i < N; i++) { g[i] = []; for (let j = 0; j < N; j++) g[i][j] = U.poisson(i, lh) * U.poisson(j, la); }
     let pH = 0, pD = 0, pA = 0;
     for (let i = 0; i < N; i++) for (let j = 0; j < N; j++) { if (i > j) pH += g[i][j]; else if (i === j) pD += g[i][j]; else pA += g[i][j]; }
-    return { grid: g, N, pH, pD, pA };
+    const m = { grid: g, N, pH, pD, pA };
+    if (this._mxC.size > 800) this._mxC.clear();
+    this._mxC.set(ck, m);
+    return m;
   },
 
   /* ---------- pasar 1X2 ---------- */
@@ -4432,9 +4530,12 @@ Views.dashboard = async () => {
       </div>
     </div>`;
 
-  /* featured: 2 laga teratas */
+  /* featured: 2 laga teratas — rating dihitung SEKALI per laga (sebelumnya
+     di dalam comparator sort: matchTeamsMeta terpanggil 2x per perbandingan) */
   const ups = Sources.allUpcomingFallback();
-  const featured = U.sortBy(ups.slice(0, 30), m => -((Sources.matchTeamsMeta(m).h || { rating: 0 }).rating + (Sources.matchTeamsMeta(m).a || { rating: 0 }).rating)).slice(0, 2);
+  const featured = ups.slice(0, 30)
+    .map(m => { const mt = Sources.matchTeamsMeta(m); return { m, r: ((mt.h || { rating: 0 }).rating) + ((mt.a || { rating: 0 }).rating) }; })
+    .sort((x, y) => y.r - x.r).slice(0, 2).map(x => x.m);
   document.getElementById('dash-featured').innerHTML = featured.map(m => {
     const p = AIE.predict(m);
     const { h, a } = p.markets['1x2'];
@@ -5821,19 +5922,16 @@ Views.prediksi = function () {
   const acc = StatsE.accuracy();
   const pop = FOOTIQ_CONFIG.popular;
 
-  const ups = Sources.upcoming().filter(m => pop ? pop.matchOK(m) : true);
-  const rows = U.sortBy(ups, 'start').slice(0, 30)
-    .map(m => { try { return { m, p: AIE.predict(m) }; } catch (e) { return null; } })
-    .filter(Boolean)
-    .sort((a, b) => b.p.confidence - a.p.confidence);
-
+  /* Shell + skeleton dirender DULU supaya klik menu langsung responsif;
+     kalkulasi prediksi 30 laga (berat) dijalankan SETELAH frame pertama
+     tampil — tidak lagi memblokir main thread saat pindah halaman. */
   page.innerHTML = `
     ${UI.pageHead('Prediksi AI — Konsensus Multi-Sumber', 'Kumpulan prediksi untuk event besar mendatang: ensemble model statistik (Poisson GF/GA real), rating kekuatan tim, kalibrasi konsensus odds bookmaker, dan histori musim. Diurutkan dari confidence tertinggi.', UI.srcNote())}
     <div class="grid g4">
       <div class="kpi"><div class="ico green">${UI.icon('accuracy', 20)}</div><div><b>${acc.hitRate !== null ? acc.hitRate + '%' : '—'}</b><span>akurasi historis model</span></div></div>
       <div class="kpi"><div class="ico blue">${UI.icon('chart', 20)}</div><div><b>${acc.total}</b><span>pasar terevaluasi</span></div></div>
-      <div class="kpi"><div class="ico gold">${UI.icon('ball', 20)}</div><div><b>${rows.length}</b><span>laga populer diprediksi</span></div></div>
-      <div class="kpi"><div class="ico red">${UI.icon('fire', 20)}</div><div><b>${rows.filter(r => r.p.confidence >= 70).length}</b><span>prediksi confidence 70%+</span></div></div>
+      <div class="kpi"><div class="ico gold">${UI.icon('ball', 20)}</div><div><b id="pd-k3">—</b><span>laga populer diprediksi</span></div></div>
+      <div class="kpi"><div class="ico red">${UI.icon('fire', 20)}</div><div><b id="pd-k4">—</b><span>prediksi confidence 70%+</span></div></div>
     </div>
     <div class="card" style="margin-top:14px">
       <div class="card-title">${UI.icon('brain', 18)} Sumber Prediksi yang Digabungkan</div>
@@ -5846,8 +5944,21 @@ Views.prediksi = function () {
       <p class="tiny muted" style="margin-top:8px">Akurasi tiap sumber dipantau otomatis di halaman <a href="#/accuracy" style="color:var(--accent)">Akurasi AI</a> — prediksi tersimpan dinilai setelah laga selesai.</p>
     </div>
     <div class="sec-head"><h2>${UI.icon('ball', 19)} Prediksi Event Besar Mendatang</h2></div>
-    <div style="display:grid;gap:10px">
-      ${rows.length ? rows.map(({ m, p }) => {
+    <div id="pd-list" style="display:grid;gap:10px">${UI.skeleton(6)}</div>`;
+
+  /* hitung berat SETELAH shell tampil: prediksi 30 laga + meta tim real */
+  setTimeout(() => {
+    if ((Router.current || '') !== '/prediksi') return;   /* user pindah menu -> batal */
+    const box = document.getElementById('pd-list');
+    if (!box) return;
+    const ups = Sources.upcoming().filter(m => pop ? pop.matchOK(m) : true);
+    const rows = U.sortBy(ups, 'start').slice(0, 30)
+      .map(m => { try { return { m, p: AIE.predict(m) }; } catch (e) { return null; } })
+      .filter(Boolean)
+      .sort((a, b) => b.p.confidence - a.p.confidence);
+    const k3 = document.getElementById('pd-k3'); if (k3) k3.textContent = rows.length;
+    const k4 = document.getElementById('pd-k4'); if (k4) k4.textContent = rows.filter(r => r.p.confidence >= 70).length;
+    box.innerHTML = rows.length ? rows.map(({ m, p }) => {
         const cons = p.consensus || Sources.consensusFor(m);
         const top = p.picks[0];
         const ou = p.markets['ou25'], bt = p.markets['btts'];
@@ -5870,8 +5981,8 @@ Views.prediksi = function () {
           </div>
         </div>`;
       }).join('')
-      : UI.empty('ball', 'Belum ada laga populer mendatang', 'Jadwal event besar masuk otomatis dari edge function Flashscore — coba muat ulang beberapa saat lagi.')}
-    </div>`;
+      : UI.empty('ball', 'Belum ada laga populer mendatang', 'Jadwal event besar masuk otomatis dari edge function Flashscore — coba muat ulang beberapa saat lagi.');
+  }, 30);
 };
 
 
@@ -7089,13 +7200,22 @@ Views.settings = function () {
     Notify.checkKickoffs();
   };
 
-  /* saat data awal tiba: segarkan tampilan rute data-sensitif */
+  /* saat data tiba: segarkan tampilan rute data-sensitif.
+     DI-DEBOUNCE 400ms — setiap stage/odds/loadFs yang selesai memicu emit;
+     tanpa debounce, ~12 emit paralel saat startup memicu re-render halaman
+     penuh berulang-ulang (penyebab freeze & 'nge-lag' saat klik menu). */
+  let _rrT = null;
   Sources.on(() => {
     updateLivePill();
-    const cur = Router.current || '';
-    if (['/dashboard', '/matches', '/live', '/odds'].includes(cur.split('?')[0])) {
-      try { Router.handle(); } catch (e) { /* diam */ }
-    }
+    const dataRoutes = ['/dashboard', '/matches', '/live', '/odds'];
+    const cur = (Router.current || '').split('?')[0];
+    if (!dataRoutes.includes(cur)) return;
+    if (_rrT) clearTimeout(_rrT);
+    _rrT = setTimeout(() => {
+      _rrT = null;
+      const cur2 = (Router.current || '').split('?')[0];
+      if (dataRoutes.includes(cur2)) { try { Router.handle(); } catch (e) { /* diam */ } }
+    }, 400);
   });
 
   /* ================= BOOT ================= */
