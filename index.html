@@ -790,7 +790,7 @@ table.tbl{width:100%;border-collapse:collapse;font-size:13px}
 'use strict';
 
 const FOOTIQ_CONFIG = {
-  version: '4.1.0',   /* v5.1: fix timeout/abort edge function + anti-freeze render */
+  version: '4.1.0',   /* v5.2: menu Live hanya liga populer + buang replay/label live salah */
   buildDate: '2026-12-21',
   brand: 'FootIQ AI',
   tagline: 'Prediksi Sepak Bola Cerdas Berbasis AI',
@@ -908,6 +908,7 @@ const FOOTIQ_CONFIG = {
     exclude: [
       'afc', 'caf', 'concacaf', 'youth', 'path', 'u19', 'u17', 'u23', 'u21',
       'women', 'frauen', 'femenil', 'femenino', 'futsal', 'beach', 'esports', 'reserve',
+      'replay', 'replays', 'highlight', 'retro', 'classic match',
       '2. bundesliga', 'laliga 2', 'la liga 2', 'ligue 2', 'serie b',
       'liga portugal 2', 'segunda', '1st lig', '2nd lig', '2nd division', 'second division',
       'premier league 2', 'premier league 3', 'league 2', 'league 3', 'liga 2', 'division 2',
@@ -1815,8 +1816,15 @@ const API = {
     const s = String(slug || '').toLowerCase();
     return /esport|e_soccer|fc_2\d|_battle|battle_|cyber|virtual|egame|e_game|_2x\d|simulat|reality_league/.test(s);
   },
+  /* buang event yang bukan laga nyata: replay/rerun, highlights, retro/fantasy.
+     Cek liga DAN nama tim — sebagian feed menempelkan label "Replays" pada nama klub. */
+  isJunkEvent(e) {
+    const rx = /\breplays?\b|rerun|highlight|retro|classic match|fantasy|hall of fame/;
+    return rx.test([e && e.league, e && e.home_team, e && e.away_team]
+      .map(s => String(s || '').toLowerCase()).join(' | '));
+  },
   normEvents(rows) {
-    return rows.filter(e => !this.isEsportsLeague(e.league)).map(e => {
+    return rows.filter(e => !this.isEsportsLeague(e.league) && !this.isJunkEvent(e)).map(e => {
       const st = String(e.status || '').toLowerCase();
       const status = e.is_live ? 'live' : (st.includes('finish') || st.includes('complete') || st.includes('end') || st.includes('final')) ? 'finished'
         : (st.includes('upcoming') || st.includes('pre') || st === '' || st.includes('schedul')) ? 'upcoming' : st || 'upcoming';
@@ -2568,7 +2576,20 @@ const Sources = {
     const list = this.matches.filter(m => m.status === 'upcoming');
     return leagueSlug ? list.filter(m => this.leagueOf(m) === leagueSlug) : list;
   },
-  live() { return this.matches.filter(m => m.isLive || m.status === 'live'); },
+  /* Laga live: HANYA liga populer (instruksi: baik live maupun belum main
+     tampil populer saja), plus sanity window — kickoff sudah lewat & belum
+     lebih tua ±3 jam. Entri replay / sisa kemarin yang salah label "live"
+     dan laga yang belum kickoff otomatis dibuang di sini. */
+  live() {
+    const pop = FOOTIQ_CONFIG.popular, now = Date.now();
+    return this.matches.filter(m => {
+      if (!(m.isLive || m.status === 'live')) return false;
+      const t = new Date(m.start).getTime();
+      if (isNaN(t) || t > now + 15 * 60e3 || now - t > 3.5 * 36e5) return false;
+      if (pop && pop.matchOK) return pop.matchOK(m);
+      return true;
+    });
+  },
   finished(leagueSlug) {
     const api = this.matches.filter(m => m.status === 'finished');
     const demoRes = DEMO.results.filter(m => !leagueSlug || this.leagueOf(m) === leagueSlug);
@@ -2664,7 +2685,11 @@ const Sources = {
   /* ---------- live polling ---------- */
   async refreshLive() {
     try {
-      const evs = await API.sharpEvents({ isLive: true });
+      const pop = FOOTIQ_CONFIG.popular;
+      /* saring populer SEBELUM masuk pool — laga wanita/divisi bawah/replay
+         dari SharpAPI tidak pernah menyentuh daftar utama */
+      const evs = (await API.sharpEvents({ isLive: true }))
+        .filter(e => (pop && pop.matchOK) ? pop.matchOK(e) : true);
       if (evs.length) {
         const map = new Map(evs.map(e => [e.id, e]));
         this.matches = this.matches.map(m => map.get(m.id) || m);
@@ -5295,7 +5320,7 @@ Views.live = function () {
     const list = Sources.live();
     const groups = U.groupBy(list, m => m.league);
     page.innerHTML = `
-      ${UI.pageHead('Pertandingan Live', 'Laga yang sedang berjalan — menit adalah estimasi dari jadwal kickoff. Odds live bila tersedia.',
+      ${UI.pageHead('Pertandingan Live', 'Laga liga populer yang sedang berjalan saja — menit adalah estimasi dari jadwal kickoff. Odds live bila tersedia.',
         `<span class="badge live">${list.length} live</span>`)}
       ${list.length ? Object.entries(groups).map(([lg, ms]) => `
         <div class="sec-head" style="margin-top:8px"><h2>${ms[0].flag || '⚽'} ${U.esc(lg)}</h2><div class="spacer"></div>
