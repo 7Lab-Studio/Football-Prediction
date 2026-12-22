@@ -803,7 +803,7 @@ table.tbl{width:100%;border-collapse:collapse;font-size:13px}
 'use strict';
 
 const FOOTIQ_CONFIG = {
-  version: '4.1.0',   /* v5.6: Prediksi AI selalu menampilkan 20 rekomendasi teratas urut confidence tertinggi, tiap kartu memuat persentase 1X2 (1/seri/2) & Over-Under 2.5; menu Pembangun Otomatis dihapus penuh dari Mix Parlay AI — tiket disusun lewat Pilih Laga Sendiri (filter Aman ≥70% tetap aktif). v5.6b: laga ganda dari feed (varian pasar, mis. Inter vs Lazio 3x) dideduplikasi di Sources.upcoming() — 20 rekomendasi dijamin bebas pengulangan */
+  version: '4.1.0',   /* v5.6: Prediksi AI selalu menampilkan 20 rekomendasi teratas urut confidence tertinggi, tiap kartu memuat persentase 1X2 (1/seri/2) & Over-Under 2.5; menu Pembangun Otomatis dihapus penuh dari Mix Parlay AI — tiket disusun lewat Pilih Laga Sendiri (filter Aman ≥70% tetap aktif). v5.6b: laga ganda dari feed (varian pasar, mis. Inter vs Lazio 3x) dideduplikasi di Sources.upcoming() — 20 rekomendasi dijamin bebas pengulangan. v5.6c: rekomendasi Prediksi AI hanya laga kategori today — kick-off ≤24 jam & belum mulai (early market besok/minggu depan dibuang); daftar terhitung ulang otomatis tiap feed jadwal selesai memuat (stabil, tidak lagi 4 vs 20 antar refresh) */
   buildDate: '2026-12-23',
   brand: 'FootIQ AI',
   tagline: 'Prediksi Sepak Bola Cerdas Berbasis AI',
@@ -2613,7 +2613,30 @@ const Sources = {
      Yang disimpan: ENTRI DASAR (nama tim tanpa sufiks fase "2nd Half" dsb.),
      lalu yang berlabel liga terpendek (nama kompetisi dasar, bukan varian
      pasar); seri dgn entri pertama (urutan feed/prioritas populer
-     dipertahankan). */
+     dipertahankan).
+     v5.6c: dua peningkatan utk varian SumberAPI sendiri yang menuliskan
+     tim & liga sangat berbeda utk laga yang sama (kasus nyata:
+     "UD Leiria" vs "Uniao de Leiria", "Belouizdad vs Kabylie" vs
+     "Belouizdad vs JSK", "FC Porto B vs Sporting CP B" vs
+     "Porto B vs Sporting Clube de Portugal II", liga "Portugal -
+     Segunda Liga" vs "League 535"):
+     1) Entri sintetis pasar/statistik dibuang (bukan laga sungguhan):
+        "1st Teams (Goals) vs 2nd Teams (Goals)", liga
+        "Liga Portugal Matchday Statistics", id "..._matchday_statistics_...".
+     2) Aturan tambahan BERBAS WAKTU: satu sisi nama tim cocok KUAT (sama
+        persis / saling memuat min 5 huruf) DAN kickoff berdekatan <= 30
+        menit DAN status sama => laga yang sama (klub mustahil memainkan dua
+        laga bersamaan). Pencocokan containment MENOLAK pasangan yang hanya
+        berbeda penanda tim cadangan di ekor nama ("FC Porto" vs
+        "FC Porto B", "Arsenal" vs "Arsenal U21" — dua tim berbeda yang bisa
+        saja main bareng) tapi MENERIMA perluasan nama biasa ("Inter" vs
+        "Inter Milan", "Wycombe" vs "Wycombe Wanderers", "Felgueiras" vs
+        "Felgueiras 1932"). Aturan prefix 6 huruf hanya berlaku bila KEDUA
+        sisi cocok — karena tim lawan tak bisa main dua laga sekaligus,
+        pasangan begitu pasti varian feed dari satu laga; sebaliknya
+        "Manchester United U21" vs "Manchester City U21" yang main di menit
+        sama lawan berbeda TIDAK tergabung. Label liga generik tak
+        ter-resolve ("League 535") kalah dari nama kompetisi sesungguhnya. */
   dedupeFixtures(list) {
     const nz = s => String(s || '').toLowerCase().normalize('NFD').replace(/[\u0300-\u036f]/g, '').replace(/[^a-z0-9]/g, '');
     /* label fase pasar pada nama tim — entri tanpa label ini lebih diutamakan */
@@ -2626,6 +2649,8 @@ const Sources = {
       x = x.replace(/(half|2h|1h|ht|ft)$/, '');
       return x.length >= 3 ? x : s;
     };
+    /* v5.6c: entri sintetis (bukan laga) -> dibuang total */
+    const JUNK_RX = /matchday[_\s-]*statistics|(?:^|[^a-z])(?:1st|2nd|first|second)\s+teams?\s*\(/i;
     /* nama tim dihitung sekali per entri; pencocokan ganda pakai kesamaan
        PENUH atau SALAH SATU memuat yang lain (min 5 huruf) — menangkap
        varian umum feed: "Chelsea" vs "Chelsea FC",
@@ -2633,24 +2658,61 @@ const Sources = {
     const items = [];
     for (const m of list || []) {
       if (!m) continue;
-      items.push({ m, st: m.status || '', day: String(m.start || '').slice(0, 10),
+      if (JUNK_RX.test(String(m.id || '') + ' ' + String(m.league || '') + ' ' + String(m.home || '') + ' ' + String(m.away || ''))) continue;
+      const ts = new Date(m.start || '').getTime();
+      items.push({ m, st: m.status || '', day: String(m.start || '').slice(0, 10), t: isNaN(ts) ? null : ts,
         base: !PHASE_RX.test(String(m.home || '') + ' ' + String(m.away || '')),
         h: m.home ? stripPhase(nz(m.home)) : '', a: m.away ? stripPhase(nz(m.away)) : '' });
     }
-    const sameTeam = (p, q) => {
+    /* v5.6c: cocok KUAT dgn penolakan penanda tim cadangan di ekor nama —
+       "FC Porto" vs "FC Porto B" / "Arsenal" vs "Arsenal U21" = dua tim
+       berbeda (TIDAK digabung), "Inter" vs "Inter Milan" /
+       "Felgueiras" vs "Felgueiras 1932" / "Wycombe" vs
+       "Wycombe Wanderers" = laga sama (digabung) */
+    const SQUAD_TAIL = /^(b|ii|iii|iv|u1[6-9]|u2[0-3]|reserves?)$/;
+    const squadEnd = s => SQUAD_TAIL.test(s.slice(-6)) || /(?:b|ii|iii|iv|u1[6-9]|u2[0-3]|reserves?)$/.test(s);
+    const kuat = (p, q) => {
       if (!p || !q) return false;
-      return p === q || (p.length >= 5 && q.length >= 5 && (p.includes(q) || q.includes(p)));
+      if (p === q) return true;
+      const minL = Math.min(p.length, q.length);
+      if (minL < 5) return false;
+      /* blokir bila nama panjang = nama pendek + penanda cadangan, DAN nama
+         pendek bukan sendiri nama tim cadangan ("portob" + "f" tetap boleh) */
+      const blocked = (shortName, longName) =>
+        SQUAD_TAIL.test(longName.slice(shortName.length)) && !squadEnd(shortName);
+      if (p.includes(q)) return !blocked(q, p);
+      if (q.includes(p)) return !blocked(p, q);
+      return false;
     };
-    const same = (x, y) => x.st === y.st && x.day === y.day && sameTeam(x.h, y.h) && sameTeam(x.a, y.a);
+    const same = (x, y) => x.st === y.st && x.day === y.day && kuat(x.h, y.h) && kuat(x.a, y.a);
+    /* v5.6c: pencocokan dgn prefix 6 huruf — hanya dipakai bila KEDUA sisi
+       cocok (tim lawan tak bisa main dua laga sekaligus => pasti varian feed) */
+    const lemah = (p, q) => {
+      if (kuat(p, q)) return true;
+      const minL = Math.min(String(p || '').length, String(q || '').length);
+      return minL >= 6 && p.slice(0, 6) === q.slice(0, 6);
+    };
+    /* v5.6c: cocok berbasis WAKTU utk varian penamaan jauh antar feed */
+    const sameish = (x, y) => {
+      if (x.st !== y.st) return false;
+      if (x.t == null || y.t == null || Math.abs(x.t - y.t) > 30 * 60e3) return false;
+      return kuat(x.h, y.h) || kuat(x.a, y.a) || (lemah(x.h, y.h) && lemah(x.a, y.a));
+    };
+    const match = (x, y) => same(x, y) || sameish(x, y);
+    /* label liga generik tak ter-resolve dari feed ("League 535") kalah
+       dari nama kompetisi sesungguhnya */
+    const genericLg = l => /^(league|liga|division|group|cup)\s*\d+$/i.test(String(l || '').trim());
     const out = [];
     for (const it of items) {
-      const i = out.findIndex(o => same(o._it, it));
+      const i = out.findIndex(o => match(o._it, it));
       if (i < 0) { out.push({ m: it.m, _it: it }); continue; }
       const cur = out[i]._it;
       /* prioritas simpan: entri dasar menang atas varian fase; di kelas yang
-         sama, label liga terpendek (kompetisi dasar) menang */
+         sama, label liga generik kalah, lalu label terpendek (kompetisi
+         dasar) menang */
       const better = (it.base && !cur.base) ||
-        (it.base === cur.base && String(it.m.league || '').length < String(cur.m.league || '').length);
+        (it.base === cur.base && genericLg(cur.m.league) && !genericLg(it.m.league)) ||
+        (it.base === cur.base && genericLg(it.m.league) === genericLg(cur.m.league) && String(it.m.league || '').length < String(cur.m.league || '').length);
       if (better) out[i] = { m: it.m, _it: it };
     }
     return out.map(o => o.m);
@@ -5943,70 +6005,91 @@ Views.standings = function () {
 };
 
 /* ================================================================
-   PREDIKSI AI — v5.6: SELALU 20 REKOMENDASI TERATAS.
-   Kandidat dipindai lebar (event populer lebih dulu, lalu backfill
-   seluruh laga mendatang, maks 60 kandidat), diprediksi, diurutkan
-   dari confidence tertinggi lalu diambil 20 teratas. Tiap kartu
-   memuat persentase pasar 1X2 (1 kandang / X seri / 2 tandang) dan
-   Over/Under 2.5 (≥70% disorot hijau, komponen plConfBreakdown).
-   Bebas laga ganda: pool sudah dideduplikasi per pertandingan
-   (Sources.dedupeFixtures, v5.6b) — satu laga maksimal 1 kartu.
+   PREDIKSI AI — v5.6c: HANYA LAGA KATEGORI TODAY.
+   Permintaan pengguna: daftar rekomendasi tidak boleh memuat laga
+   early market (besok / minggu depan, mis. Arsenal vs Ipswich yang
+   baru main Minggu) — cukup laga kategori today seperti pengelompokan
+   odds sbobet: kick-off valid, BELUM mulai (toleransi 5 menit utk
+   selisih jam feed), dan maksimal 24 jam ke depan; laga di luar
+   jendela itu dibuang.
+   Daftar di-refresh OTOMATIS setiap sumber jadwal selesai memuat
+   (Sources.on, debounce 300ms) — sebelumnya perhitungan hanya dijalankan
+   sekali 30ms setelah halaman tampil, sehingga bila feed belum lengkap
+   jumlah rekomendasi turun (kasus nyata: 4 vs 20 antar refresh).
+   Kandidat dideduplikasi dua lapis (Sources.dedupeFixtures v5.6b +
+   pencocokan mirip nama tim & kickoff berdekatan di sini) — satu laga
+   maksimal 1 kartu; urut confidence tertinggi, maks 20 kartu; tiap kartu
+   memuat 1X2 (1/X/2) & O/U 2.5 (plConfBreakdown, ≥70% hijau).
    ================================================================ */
-Views.prediksi = function () {
-  const page = document.getElementById('page');
-  const acc = StatsE.accuracy();
+Views.pdCompute = function () {
+  const box = document.getElementById('pd-list');
+  if (!box || (Router.current || '') !== '/prediksi') return;
+  /* v5.6c: jendela "today" — hanya laga yang akan kick-off dalam 24 jam
+     ke depan dan belum mulai; laga early market (besok & lebih jauh)
+     tidak masuk rekomendasi */
+  const now = Date.now();
+  const inToday = m => {
+    const t = new Date(m.start).getTime();
+    return !isNaN(t) && t > now - 5 * 60e3 && t <= now + 24 * 36e5;
+  };
+  const ups = Sources.allUpcomingFallback().filter(inToday);
   const pop = FOOTIQ_CONFIG.popular;
-
-  /* Shell + skeleton dirender DULU supaya klik menu langsung responsif;
-     kalkulasi prediksi maks 60 kandidat (berat) dijalankan SETELAH frame
-     pertama tampil — tidak memblokir main thread saat pindah halaman. */
-  page.innerHTML = `
-    ${UI.pageHead('Prediksi AI — Konsensus Multi-Sumber', 'Selalu menampilkan 20 rekomendasi prediksi teratas dari seluruh laga mendatang — diurutkan dari Confidence Index tertinggi. Ensemble model statistik (Poisson GF/GA real), rating kekuatan tim, kalibrasi konsensus odds bookmaker, dan histori musim. Setiap kartu memuat persentase pasar 1X2 (menang kandang / seri / menang tandang) serta Over/Under 2.5.', UI.srcNote())}
-    <div class="grid g4">
-      <div class="kpi"><div class="ico green">${UI.icon('accuracy', 20)}</div><div><b>${acc.hitRate !== null ? acc.hitRate + '%' : '—'}</b><span>akurasi historis model</span></div></div>
-      <div class="kpi"><div class="ico blue">${UI.icon('chart', 20)}</div><div><b>${acc.total}</b><span>pasar terevaluasi</span></div></div>
-      <div class="kpi"><div class="ico gold">${UI.icon('ball', 20)}</div><div><b id="pd-k3">—</b><span>rekomendasi teratas ditampilkan</span></div></div>
-      <div class="kpi"><div class="ico red">${UI.icon('fire', 20)}</div><div><b id="pd-k4">—</b><span>prediksi confidence 70%+</span></div></div>
-    </div>
-    <div class="card" style="margin-top:14px">
-      <div class="card-title">${UI.icon('brain', 18)} Sumber Prediksi yang Digabungkan</div>
-      <div class="grid g2">
-        <div style="padding:9px 12px;border-radius:10px;background:rgba(255,255,255,.03);border:1px solid var(--stroke)"><b style="font-size:12.5px">1. Model Poisson Statistik</b><div class="tiny muted" style="margin-top:3px">distribusi gol dari serang/PERTAHANAN real musim berjalan (LiveScore)</div></div>
-        <div style="padding:9px 12px;border-radius:10px;background:rgba(255,255,255,.03);border:1px solid var(--stroke)"><b style="font-size:12.5px">2. Rating Kekuatan Tim</b><div class="tiny muted" style="margin-top:3px">kekuatan relatif dari poin per laga klasemen</div></div>
-        <div style="padding:9px 12px;border-radius:10px;background:rgba(255,255,255,.03);border:1px solid var(--stroke)"><b style="font-size:12.5px">3. Konsensus Pasar Bookmaker</b><div class="tiny muted" style="margin-top:3px">odds rata-rata SharpAPI 87+ sportsbook (sumber paling kalibrasi) — bila laga ter-cover</div></div>
-        <div style="padding:9px 12px;border-radius:10px;background:rgba(255,255,255,.03);border:1px solid var(--stroke)"><b style="font-size:12.5px">4. Historis & Form</b><div class="tiny muted" style="margin-top:3px">H2H musim, form 5 laga, BTTS/Over rate (halaman H2H laga)</div></div>
-      </div>
-      <p class="tiny muted" style="margin-top:8px">Prediksi tersimpan dinilai otomatis setelah laga selesai — hasilnya mengalibrasi probabilitas model (terlihat di Mix Parlay AI).</p>
-    </div>
-    <div class="sec-head"><h2>${UI.icon('ball', 19)} 20 Rekomendasi Prediksi Teratas</h2><div class="spacer"></div><span class="tiny muted">diurutkan dari confidence tertinggi</span></div>
-    <div id="pd-list" style="display:grid;gap:10px">${UI.skeleton(6)}</div>`;
-
-  /* hitung berat SETELAH shell tampil: prediksi maks 60 kandidat
-     (event populer lebih dulu, lalu seluruh laga mendatang) -> top 20 */
-  setTimeout(() => {
-    if ((Router.current || '') !== '/prediksi') return;   /* user pindah menu -> batal */
-    const box = document.getElementById('pd-list');
-    if (!box) return;
-    /* v5.6: kandidat dipindai lebar agar SELALU ada 20 rekomendasi teratas —
-       laga event populer mendapat prioritas, sisanya di-backfill dari semua
-       laga mendatang (pool sama dgn pencarian global & picker Mix Parlay) */
-    const ups = Sources.allUpcomingFallback();
-    const isPop = m => { try { return pop ? pop.matchOK(m) : true; } catch (e) { return false; } };
-    const kandidat = ups.filter(isPop).concat(ups.filter(m => !isPop(m))).slice(0, 60);
-    const rows = kandidat
-      .map(m => { try { return { m, p: AIE.predict(m) }; } catch (e) { return null; } })
-      .filter(Boolean)
-      .sort((a, b) => (b.p.confidence - a.p.confidence) || (new Date(a.m.start) - new Date(b.m.start)))
-      .slice(0, 20);
-    const k3 = document.getElementById('pd-k3'); if (k3) k3.textContent = rows.length;
-    const k4 = document.getElementById('pd-k4'); if (k4) k4.textContent = rows.filter(r => r.p.confidence >= 70).length;
-    box.innerHTML = rows.length ? rows.map(({ m, p }, i) => {
-        const cons = p.consensus || Sources.consensusFor(m);
-        const top = p.picks[0];
-        const statPath = String(p.dataSource || '').includes('statistik');
-        const realStat = !!(Sources.fsTeamMeta(m.home) && Sources.fsTeamMeta(m.away));
-        const statLabel = realStat ? 'statistik LiveScore' : statPath ? 'statistik demo' : 'rating tim';
-        return `<div class="match-row">
+  const isPop = m => { try { return pop ? pop.matchOK(m) : true; } catch (e) { return false; } };
+  /* v5.6c: jaring pengaman kedua (dedupeFixtures di Sources sudah bekerja
+     pada pool) — satu sisi nama tim cocok kuat (sama persis / saling memuat
+     min 5 huruf; penanda tim cadangan di ekor nama ditolak: "FC Porto" vs
+     "FC Porto B") + kickoff berdekatan ≤30 menit = laga sama; aturan prefix
+     6 huruf hanya bila KEDUA sisi cocok. id TIDAK diikutkan — tiap feed
+     memberi id berbeda utk laga yang sama. Yang disimpan: label liga
+     terpendek (kompetisi dasar). */
+  const nzn = s => String(s || '').toLowerCase().normalize('NFD').replace(/[\u0300-\u036f]/g, '').replace(/[^a-z0-9]/g, '');
+  const SQUAD_TAIL = /^(b|ii|iii|iv|u1[6-9]|u2[0-3]|reserves?)$/;
+  const squadEnd = s => SQUAD_TAIL.test(s.slice(-6)) || /(?:b|ii|iii|iv|u1[6-9]|u2[0-3]|reserves?)$/.test(s);
+  const kuat = (p, q) => {
+    if (!p || !q) return false;
+    if (p === q) return true;
+    const minL = Math.min(p.length, q.length);
+    if (minL < 5) return false;
+    const blocked = (shortName, longName) =>
+      SQUAD_TAIL.test(longName.slice(shortName.length)) && !squadEnd(shortName);
+    if (p.includes(q)) return !blocked(q, p);
+    if (q.includes(p)) return !blocked(p, q);
+    return false;
+  };
+  const lemah = (p, q) => {
+    if (kuat(p, q)) return true;
+    const minL = Math.min(String(p || '').length, String(q || '').length);
+    return minL >= 6 && p.slice(0, 6) === q.slice(0, 6);
+  };
+  const ordered = ups.filter(isPop).concat(ups.filter(m => !isPop(m)))
+    .map(m => ({ m, h: nzn(m.home), a: nzn(m.away), t: new Date(m.start).getTime() }));
+  const uniq = [];
+  for (const it of ordered) {
+    const hit = uniq.find(u => Math.abs(u.t - it.t) <= 30 * 60e3 &&
+      (kuat(u.h, it.h) || kuat(u.a, it.a) || (lemah(u.h, it.h) && lemah(u.a, it.a))));
+    if (!hit) { uniq.push(it); continue; }
+    /* entri dgn label liga terpendek (nama kompetisi dasar) yang dipertahankan */
+    if (String(it.m.league || '').length < String(hit.m.league || '').length) {
+      hit.m = it.m; hit.h = it.h; hit.a = it.a;
+    }
+  }
+  const kandidat = uniq.map(u => u.m).slice(0, 120);
+  const rows = kandidat
+    .map(m => { try { return { m, p: AIE.predict(m) }; } catch (e) { return null; } })
+    .filter(Boolean)
+    .sort((a, b) => (b.p.confidence - a.p.confidence) || (new Date(a.m.start) - new Date(b.m.start)))
+    .slice(0, 20);
+  const k3 = document.getElementById('pd-k3'); if (k3) k3.textContent = rows.length;
+  const k4 = document.getElementById('pd-k4'); if (k4) k4.textContent = rows.filter(r => r.p.confidence >= 70).length;
+  const info = document.getElementById('pd-info');
+  if (info) info.textContent = rows.length + ' rekomendasi dari ' + kandidat.length + ' laga today (≤24 jam) • urut confidence tertinggi';
+  box.innerHTML = rows.length ? rows.map(({ m, p }, i) => {
+      const cons = p.consensus || Sources.consensusFor(m);
+      const top = p.picks[0];
+      const statPath = String(p.dataSource || '').includes('statistik');
+      const realStat = !!(Sources.fsTeamMeta(m.home) && Sources.fsTeamMeta(m.away));
+      const statLabel = realStat ? 'statistik LiveScore' : statPath ? 'statistik demo' : 'rating tim';
+      return `<div class="match-row">
           <div class="teams" style="flex:1" onclick="Router.go('match/${encodeURIComponent(m.id)}')">
             <div class="team-line"><span><b class="mono" style="color:var(--accent)">#${i + 1}</b>&nbsp;<b>${U.esc(m.home)}</b> <span class="muted">vs</span> <b>${U.esc(m.away)}</b></span><span class="tiny muted" style="margin-left:auto">${U.fmtDay(m.start)} ${U.fmtTime(m.start)} WITA</span></div>
             <div class="meta tiny muted">${U.esc(m.flag || '⚽')} ${U.esc(m.league)} • rekomendasi: <b style="color:var(--accent)">${top ? U.esc(top.label) : '-'}</b> (${top ? U.pct(top.prob, 0) : '-'})</div>
@@ -6022,9 +6105,54 @@ Views.prediksi = function () {
             <div class="tiny muted" style="margin-top:3px">confidence</div>
           </div>
         </div>`;
-      }).join('')
-      : UI.empty('ball', 'Belum ada laga mendatang', 'Jadwal pertandingan masuk otomatis dari edge function Flashscore — coba muat ulang beberapa saat lagi.');
-  }, 30);
+    }).join('')
+    : (Sources.fsLoading ? UI.skeleton(4)
+      : UI.empty('ball', 'Belum ada laga kategori today', 'Rekomendasi hanya dari laga yang kick-off dalam 24 jam ke depan (kategori today — bukan early market). Jadwal hari ini masuk otomatis dari feed — coba muat ulang beberapa saat lagi.'));
+};
+
+/* feed jadwal datang bertahap (Flashscore -> RapidAPI -> SharpAPI):
+   setiap sumber yang selesai memuat memicu emit() -> daftar dihitung
+   ulang (debounce 300ms) sehingga jumlah rekomendasi tidak turun-naik
+   antar refresh. Listener permanen, tapi hanya bekerja saat rute
+   /prediksi yang aktif. */
+Views.pdSchedule = function () {
+  if ((Router.current || '') !== '/prediksi') return;
+  clearTimeout(Views._pdTimer);
+  Views._pdTimer = setTimeout(() => { if ((Router.current || '') === '/prediksi') Views.pdCompute(); }, 300);
+};
+if (!Views._pdBound) { Views._pdBound = true; Sources.on(Views.pdSchedule); }
+
+Views.prediksi = function () {
+  const page = document.getElementById('page');
+  const acc = StatsE.accuracy();
+
+  /* Shell + skeleton dirender DULU supaya klik menu langsung responsif;
+     kalkulasi lengkap ada di Views.pdCompute (dipanggil di bawah + otomatis
+     tiap feed jadwal selesai memuat) — tidak memblokir main thread. */
+  page.innerHTML = `
+    ${UI.pageHead('Prediksi AI — Konsensus Multi-Sumber', 'Rekomendasi hanya untuk laga kategori today — kick-off dalam 24 jam ke depan dan belum mulai (laga early market besok / minggu depan tidak ditampilkan) — diurutkan dari Confidence Index tertinggi. Ensemble model statistik (Poisson GF/GA real), rating kekuatan tim, kalibrasi konsensus odds bookmaker, dan histori musim. Setiap kartu memuat persentase pasar 1X2 (menang kandang / seri / menang tandang) serta Over/Under 2.5.', UI.srcNote())}
+    <div class="grid g4">
+      <div class="kpi"><div class="ico green">${UI.icon('accuracy', 20)}</div><div><b>${acc.hitRate !== null ? acc.hitRate + '%' : '—'}</b><span>akurasi historis model</span></div></div>
+      <div class="kpi"><div class="ico blue">${UI.icon('chart', 20)}</div><div><b>${acc.total}</b><span>pasar terevaluasi</span></div></div>
+      <div class="kpi"><div class="ico gold">${UI.icon('ball', 20)}</div><div><b id="pd-k3">—</b><span>rekomendasi kategori today</span></div></div>
+      <div class="kpi"><div class="ico red">${UI.icon('fire', 20)}</div><div><b id="pd-k4">—</b><span>prediksi confidence 70%+</span></div></div>
+    </div>
+    <div class="card" style="margin-top:14px">
+      <div class="card-title">${UI.icon('brain', 18)} Sumber Prediksi yang Digabungkan</div>
+      <div class="grid g2">
+        <div style="padding:9px 12px;border-radius:10px;background:rgba(255,255,255,.03);border:1px solid var(--stroke)"><b style="font-size:12.5px">1. Model Poisson Statistik</b><div class="tiny muted" style="margin-top:3px">distribusi gol dari serang/PERTAHANAN real musim berjalan (LiveScore)</div></div>
+        <div style="padding:9px 12px;border-radius:10px;background:rgba(255,255,255,.03);border:1px solid var(--stroke)"><b style="font-size:12.5px">2. Rating Kekuatan Tim</b><div class="tiny muted" style="margin-top:3px">kekuatan relatif dari poin per laga klasemen</div></div>
+        <div style="padding:9px 12px;border-radius:10px;background:rgba(255,255,255,.03);border:1px solid var(--stroke)"><b style="font-size:12.5px">3. Konsensus Pasar Bookmaker</b><div class="tiny muted" style="margin-top:3px">odds rata-rata SharpAPI 87+ sportsbook (sumber paling kalibrasi) — bila laga ter-cover</div></div>
+        <div style="padding:9px 12px;border-radius:10px;background:rgba(255,255,255,.03);border:1px solid var(--stroke)"><b style="font-size:12.5px">4. Historis & Form</b><div class="tiny muted" style="margin-top:3px">H2H musim, form 5 laga, BTTS/Over rate (halaman H2H laga)</div></div>
+      </div>
+      <p class="tiny muted" style="margin-top:8px">Prediksi tersimpan dinilai otomatis setelah laga selesai — hasilnya mengalibrasi probabilitas model (terlihat di Mix Parlay AI).</p>
+    </div>
+    <div class="sec-head"><h2>${UI.icon('ball', 19)} Rekomendasi Prediksi — Kategori Today</h2><div class="spacer"></div><span class="tiny muted" id="pd-info">hanya laga ≤ 24 jam ke depan • urut confidence tertinggi</span></div>
+    <div id="pd-list" style="display:grid;gap:10px">${UI.skeleton(6)}</div>`;
+
+  /* hitung SETELAH shell tampil; pdCompute juga dipanggil ulang otomatis
+     oleh Views.pdSchedule setiap feed jadwal selesai memuat (v5.6c) */
+  setTimeout(() => Views.pdCompute(), 30);
 };
 
 
