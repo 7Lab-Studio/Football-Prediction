@@ -698,9 +698,11 @@ table.tbl{width:100%;border-collapse:collapse;font-size:13px}
   .tabs{gap:0}
   .tab{padding:9px 11px;font-size:12.5px}
 
-  /* --- patch hosting: tombol aksi parlay boleh turun baris --- */
-  #pl-actions, .btn-row{flex-wrap:wrap}
-  #pl-actions .btn, .btn-row .btn{max-width:100%;white-space:normal}
+  /* --- patch hosting: tombol aksi parlay boleh turun baris ---
+     (v5.6: selektor #pl-actions dihapus — kartu Pembangun Otomatis
+     tidak ada lagi; .btn-row tetap dipakai tombol Kesimpulan) --- */
+  .btn-row{flex-wrap:wrap}
+  .btn-row .btn{max-width:100%;white-space:normal}
 
   /* --- patch hosting: papan skor detail laga direnggangkan --- */
   .hero-score .big{gap:8px;letter-spacing:1px}
@@ -801,8 +803,8 @@ table.tbl{width:100%;border-collapse:collapse;font-size:13px}
 'use strict';
 
 const FOOTIQ_CONFIG = {
-  version: '4.1.0',   /* v5.5: pencarian manual Mix Parlay sinkron dgn pencarian global; standar Aman ≥70% di Pembangun Otomatis; analisa confidence 1X2 & O/U 2.5 pada kartu; menu Analisis (Simulator & Akurasi AI) dihapus penuh */
-  buildDate: '2026-12-22',
+  version: '4.1.0',   /* v5.6: Prediksi AI selalu menampilkan 20 rekomendasi teratas urut confidence tertinggi, tiap kartu memuat persentase 1X2 (1/seri/2) & Over-Under 2.5; menu Pembangun Otomatis dihapus penuh dari Mix Parlay AI — tiket disusun lewat Pilih Laga Sendiri (filter Aman ≥70% tetap aktif). v5.6b: laga ganda dari feed (varian pasar, mis. Inter vs Lazio 3x) dideduplikasi di Sources.upcoming() — 20 rekomendasi dijamin bebas pengulangan */
+  buildDate: '2026-12-23',
   brand: 'FootIQ AI',
   tagline: 'Prediksi Sepak Bola Cerdas Berbasis AI',
 
@@ -2600,8 +2602,61 @@ const Sources = {
   },
 
   /* ---------- pertandingan ---------- */
+  /* v5.6b: buang laga ganda dari feed. Sumber live terkadang mengirim SATU
+     pertandingan beberapa kali per varian pasar — kasus nyata: Inter Milan vs
+     Lazio muncul 3x ("Italy Super Cup", "Italy Super Cup - Winner",
+     "Italy Super Cup Winner") sehingga daftar 20 rekomendasi Prediksi AI
+     memuat laga berulang. Dua entri dianggap laga sama bila status & hari
+     kickoff sama DAN pasangan timnya cocok (sama persis atau salah satu
+     memuat yang lain, min 5 huruf — tahan beda ejaan antar sumber seperti
+     "Juba Sangha FC" vs "Juba Sangha", "Chelsea" vs "Chelsea FC").
+     Yang disimpan: ENTRI DASAR (nama tim tanpa sufiks fase "2nd Half" dsb.),
+     lalu yang berlabel liga terpendek (nama kompetisi dasar, bukan varian
+     pasar); seri dgn entri pertama (urutan feed/prioritas populer
+     dipertahankan). */
+  dedupeFixtures(list) {
+    const nz = s => String(s || '').toLowerCase().normalize('NFD').replace(/[\u0300-\u036f]/g, '').replace(/[^a-z0-9]/g, '');
+    /* label fase pasar pada nama tim — entri tanpa label ini lebih diutamakan */
+    const PHASE_RX = /\b(2nd|1st|second|first)\s*half\b|\b(2h|1h|ht|ft)\b/i;
+    /* buang sufiks fase pasar pada nama tim ("Inter Milan 2nd Half" ->
+       "intermilan") supaya varian half-time dari laga yang sama ikut
+       terdeteksi ganda; nama pendek (<3 huruf setelah strip) tak diubah */
+    const stripPhase = s => {
+      let x = s.replace(/2ndhalf|1sthalf|secondhalf|firsthalf|2nd|1st/g, '');
+      x = x.replace(/(half|2h|1h|ht|ft)$/, '');
+      return x.length >= 3 ? x : s;
+    };
+    /* nama tim dihitung sekali per entri; pencocokan ganda pakai kesamaan
+       PENUH atau SALAH SATU memuat yang lain (min 5 huruf) — menangkap
+       varian umum feed: "Chelsea" vs "Chelsea FC",
+       "Inter" vs "Inter Milan", "Juba Sangha" vs "Juba Sangha FC". */
+    const items = [];
+    for (const m of list || []) {
+      if (!m) continue;
+      items.push({ m, st: m.status || '', day: String(m.start || '').slice(0, 10),
+        base: !PHASE_RX.test(String(m.home || '') + ' ' + String(m.away || '')),
+        h: m.home ? stripPhase(nz(m.home)) : '', a: m.away ? stripPhase(nz(m.away)) : '' });
+    }
+    const sameTeam = (p, q) => {
+      if (!p || !q) return false;
+      return p === q || (p.length >= 5 && q.length >= 5 && (p.includes(q) || q.includes(p)));
+    };
+    const same = (x, y) => x.st === y.st && x.day === y.day && sameTeam(x.h, y.h) && sameTeam(x.a, y.a);
+    const out = [];
+    for (const it of items) {
+      const i = out.findIndex(o => same(o._it, it));
+      if (i < 0) { out.push({ m: it.m, _it: it }); continue; }
+      const cur = out[i]._it;
+      /* prioritas simpan: entri dasar menang atas varian fase; di kelas yang
+         sama, label liga terpendek (kompetisi dasar) menang */
+      const better = (it.base && !cur.base) ||
+        (it.base === cur.base && String(it.m.league || '').length < String(cur.m.league || '').length);
+      if (better) out[i] = { m: it.m, _it: it };
+    }
+    return out.map(o => o.m);
+  },
   upcoming(leagueSlug) {
-    const list = this.matches.filter(m => m.status === 'upcoming');
+    const list = this.dedupeFixtures(this.matches.filter(m => m.status === 'upcoming'));
     return leagueSlug ? list.filter(m => this.leagueOf(m) === leagueSlug) : list;
   },
   /* Laga live: HANYA liga populer (instruksi: baik live maupun belum main
@@ -2642,7 +2697,7 @@ const Sources = {
   /* demo fixtures bila API kosong */
   allUpcomingFallback() {
     const api = this.upcoming();
-    return api.length ? api : DEMO.fixtures;
+    return api.length ? api : this.dedupeFixtures(DEMO.fixtures);
   },
 
   /* ---------- odds untuk satu event ---------- */
@@ -5476,10 +5531,13 @@ Views.value = async function () {
 
 /* ================================================================
    AKUMULATOR AI (PARLAY) — mix parlay 3-20 laga
-   Mode: pembangun otomatis, pilih laga sendiri (manual), analisa
-   tingkat keakuratan & kemenangan, simpan + penilaian hasil.
+   Mode: pilih laga sendiri (manual), analisa tingkat keakuratan &
+   kemenangan, simpan + penilaian hasil.
+   PEMBANGUN OTOMATIS — DIHAPUS PENUH (v5.6) permintaan pengguna:
+   kartu konfigurasi, state Views._pl, interaksi segment/chip, dan
+   algoritma Views.buildParlay dihapus. Tiket kini disusun lewat
+   "Pilih Laga Sendiri (Manual)"; filter Aman ≥70% tetap aktif.
    ================================================================ */
-Views._pl = { n: 4, minConf: 70, needEv: true };   /* v5.5: standar Aman — confidence minimal 70% */
 Views._plP = { q: '', preds: {}, amanOnly: true };  /* v5.5: filter 'Hanya laga aman' bawaan AKTIF */
 
 /* opsi pilihan utk satu laga di picker: model terbaik + 1X2 + O/U 2.5 + BTTS */
@@ -5647,7 +5705,6 @@ Views.parlay = function () {
   const page = document.getElementById('page');
   const legs = Store.state.parlayLegs;
   const agg = legs.length ? Sim.parlay(legs.map(l => ({ prob: l.prob, odds: l.odds }))) : null;
-  const cfg = this._pl;
   const cfgP = this._plP;
 
   /* analisa tiket: verdict per kaki + kalibrasi akurasi historis */
@@ -5680,31 +5737,10 @@ Views.parlay = function () {
   const spLost = savedParlays.filter(p => p.parlayStatus === 'kalah').length;
 
   page.innerHTML = `
-    ${UI.pageHead('Mix Parlay AI', 'Susun mix parlay 3–20 laga dengan standar Aman (confidence ≥ 70%): pembangun otomatis atau pilih laga sendiri — lengkap analisa confidence 1X2 & O/U 2.5, probabilitas kemenangan, dan penyimpanan tiket.',
+    ${UI.pageHead('Mix Parlay AI', 'Susun mix parlay 3–20 laga dengan standar Aman (confidence ≥ 70%): cari dan pilih laga sendiri — lengkap analisa confidence 1X2 & O/U 2.5, probabilitas kemenangan, dan penyimpanan tiket.',
       '<span class="badge green">MIX PARLAY</span>')}
     <div class="grid g32">
       <div>
-        <div class="card" style="margin-bottom:16px">
-          <div class="card-title">${UI.icon('brain', 18)} Pembangun Otomatis</div>
-          <div style="display:flex;gap:10px;flex-wrap:wrap;align-items:center;margin-bottom:12px">
-            <span class="tiny muted">Jumlah kaki:</span>
-            <div class="segment">${[3, 5, 8, 10, 15, 20].map(n => `<button class="${cfg.n === n ? 'on' : ''}" data-n="${n}">${n}</button>`).join('')}</div>
-          </div>
-          <div style="display:flex;gap:10px;flex-wrap:wrap;align-items:center;margin-bottom:14px">
-            <span class="tiny muted">Confidence minimal (kategori Aman):</span>
-            <div class="segment">${[70, 75, 80].map(c => `<button class="${cfg.minConf === c ? 'on' : ''}" data-c="${c}">${c}%</button>`).join('')}</div>
-          </div>
-          <div style="display:flex;gap:10px;flex-wrap:wrap;align-items:center">
-            <span class="tiny muted">Syarat:</span>
-            <span class="chip ${cfg.needEv ? 'on' : ''}" id="pl-ev">Hanya pilihan +EV</span>
-          </div>
-          <div style="display:flex;gap:10px;margin-top:16px" id="pl-actions">
-            <button class="btn btn-primary" id="pl-build">${UI.icon('brain', 15)} Bangun Akumulator</button>
-            <button class="btn btn-ghost" id="pl-clear">${UI.icon('trash', 15)} Kosongkan</button>
-          </div>
-          <p class="tiny muted" style="margin-top:12px">Standar Aman (v5.5): algoritma hanya memproses laga dengan Confidence Index ≥ ambang dan pilihan berprobabilitas ≥ ambang (kategori Aman) — laga/opsi di bawah ambang disembunyikan dan dikecualikan dari hasil pemindaian maupun rekomendasi. Rekomendasi tertinggi per laga (maks 1 kaki per laga) disusun dengan EV gabungan terbaik.</p>
-        </div>
-
         <div class="card" style="margin-bottom:16px">
           <div class="card-title">${UI.icon('ball', 18)} Pilih Laga Sendiri (Manual)</div>
           <p class="tiny muted" style="margin-bottom:10px">Sumber data sama persis dengan pencarian global di header — seluruh tim, liga, dan jadwal pertandingan yang bisa dicari di sana juga muncul di sini. Ketik nama klub/liga, pilih jenis taruhan per laga (rekomendasi model / 1X2 / Over-Under / BTTS), lalu tekan “+ Pilih”. Kuota: 3–20 kaki.</p>
@@ -5716,7 +5752,7 @@ Views.parlay = function () {
           <div id="plp-results" style="margin-top:8px"></div>
         </div>
 
-        <div class="sec-head" style="margin-top:4px"><h2>${UI.icon('parlay', 19)} Kaki Tiket (${legs.length}/20)</h2></div>
+        <div class="sec-head" style="margin-top:4px"><h2>${UI.icon('parlay', 19)} Kaki Tiket (${legs.length}/20)</h2><div class="spacer"></div>${legs.length ? `<button class="btn btn-ghost sm" id="pl-clear">${UI.icon('trash', 13)} Kosongkan</button>` : ''}</div>
         ${legs.length ? legs.map((l, i) => {
           const a = cal[l.market] || cal._overall;
           const adj = (a && a.n >= 5) ? Math.min(.95, Math.max(.02, l.prob * a.factor)) : l.prob;
@@ -5737,7 +5773,7 @@ Views.parlay = function () {
             ${Views.plConfBreakdown(bp, l.market + ':' + l.pick)}
           </div>`;
         }).join('')
-        : UI.empty('parlay', 'Tiket masih kosong', 'Belum ada pertandingan dipilih — cari dan pilih laga pada kotak pencarian di atas (maksimal 20 pilihan), atau gunakan Pembangun Otomatis. Minimal 3 kaki agar tiket mix parlay sah.')}
+        : UI.empty('parlay', 'Tiket masih kosong', 'Belum ada pertandingan dipilih — cari dan pilih laga pada kotak pencarian di atas (maksimal 20 pilihan). Minimal 3 kaki agar tiket mix parlay sah.')}
 
         <div class="card" style="margin-top:16px" id="pl-conclusion">
           <div class="card-title">${UI.icon('accuracy', 18)} Kesimpulan & Analisis Tiket</div>
@@ -5817,17 +5853,14 @@ Views.parlay = function () {
       </div>
     </div>`;
 
-  /* interaksi: pembangun otomatis */
-  U.$$('.segment [data-n]').forEach(b => b.addEventListener('click', () => { cfg.n = +b.dataset.n; Views.parlay(); }));
-  U.$$('.segment [data-c]').forEach(b => b.addEventListener('click', () => { cfg.minConf = +b.dataset.c; Views.parlay(); }));
-  const evChip = document.getElementById('pl-ev');
-  if (evChip) evChip.addEventListener('click', () => { cfg.needEv = !cfg.needEv; Views.parlay(); });
+  /* interaksi: hapus kaki & kosongkan tiket — tombol Kosongkan kini ada di
+     header Kaki Tiket (v5.6: kartu Pembangun Otomatis dihapus penuh) */
   U.$$('[data-rm]').forEach(b => b.addEventListener('click', () => { Store.removeParlayLeg(b.dataset.rm); Views.parlay(); }));
-  document.getElementById('pl-clear').addEventListener('click', () => {
+  const clearBtn = document.getElementById('pl-clear');
+  if (clearBtn) clearBtn.addEventListener('click', () => {
     if (!Store.state.parlayLegs.length) return;
     UI.confirm('Kosongkan akumulator?', 'Seluruh kaki tiket akan dihapus.', () => { Store.clearParlay(); Views.parlay(); });
   });
-  document.getElementById('pl-build').addEventListener('click', () => this.buildParlay());
 
   /* interaksi: pencarian autocomplete manual (v5.3) — hasil dirender TERPISAH
      ke #plp-results agar fokus & posisi kursor kotak pencarian tidak hilang */
@@ -5891,55 +5924,12 @@ Views.parlay = function () {
   }));
 };
 
-/* ---------- algoritma pembangun parlay (event besar dulu) ---------- */
-Views.buildParlay = function () {
-  const cfg = this._pl;
-  const btn = document.getElementById('pl-build');
-  btn.disabled = true; btn.innerHTML = '<span class="spin"></span> Memindai…';
-  setTimeout(() => {
-    try {
-      const candidates = [];
-      const pop = FOOTIQ_CONFIG.popular;
-      const matches = Sources.allUpcomingFallback()
-        .filter(m => pop ? pop.matchOK(m) : true)
-        .slice(0, 35);
-      for (const m of matches) {
-        let p;
-        try { p = AIE.predict(m); } catch (e) { continue; }
-        /* standar Aman (v5.5): laga Confidence Index >= ambang DAN pilihan
-           (probabilitas pasar) >= ambang — kategori berisiko dikecualikan */
-        if (p.confidence < cfg.minConf) continue;
-        const minP = cfg.minConf / 100;
-        /* kandidat: value bet terbaik, atau pick utama bila +EV tak wajib */
-        const pool = [];
-        for (const vb of p.valueBets) if (vb.prob >= minP) pool.push({ match: m, market: vb.market, pick: vb.pick, pickLabel: vb.label, prob: vb.prob, odds: vb.odds, ev: vb.ev, conf: p.confidence, matchLabel: p.matchLabel, league: m.league });
-        if ((!cfg.needEv || !pool.length) && p.picks[0] && p.picks[0].prob >= minP) {
-          const cons = Sources.consensusFor(m);
-          const top = p.picks[0];
-          let odds = top.fair;
-          if (top.market === '1x2' && cons && cons.h) odds = top.pick === 'h' ? cons.h : top.pick === 'a' ? cons.a : cons.d;
-          const ev = top.prob * odds - (1 - top.prob);
-          if (!cfg.needEv || ev > 0) pool.push({ match: m, market: top.market, pick: top.pick, pickLabel: top.label, prob: top.prob, odds, ev: +(ev * 100).toFixed(1), conf: p.confidence, matchLabel: p.matchLabel, league: m.league });
-        }
-        if (pool.length) candidates.push(U.sortBy(pool, 'ev')[0]);
-      }
-      const picked = U.sortBy(candidates, 'ev').slice(0, cfg.n);
-      if (!picked.length) { UI.toast('Tidak ada laga kategori Aman (confidence ≥ ' + cfg.minConf + '%) — matakan syarat +EV atau coba lagi nanti', 'warn', 'Akumulator'); return; }
-      Store.state.parlayLegs = [];
-      picked.forEach(c => Store.addParlayLeg({
-        matchId: c.match.id, matchLabel: c.matchLabel, market: c.market, pick: c.pick, pickLabel: c.pickLabel,
-        prob: c.prob, odds: +c.odds, ev: +(c.prob * c.odds - 1).toFixed(3), conf: c.conf, league: c.league, kickoff: c.match.start,
-      }));
-      Store.save();
-      UI.toast(picked.length < cfg.n
-        ? picked.length + ' kaki aman tersusun — kandidat ≥' + cfg.minConf + '% terbatas hari ini'
-        : picked.length + ' kaki tersusun dengan EV gabungan terbaik', 'success', 'Mix Parlay AI');
-      Views.parlay();
-    } finally {
-      btn.disabled = false; btn.innerHTML = UI.icon('brain', 15) + ' Bangun Akumulator';
-    }
-  }, 30);
-};
+/* ================================================================
+   PEMBANGUN OTOMATIS — DIHAPUS PENUH (v5.6) permintaan pengguna:
+   Views.buildParlay beserta kartu konfigurasi & interaksinya dihapus
+   dari halaman Mix Parlay AI. Tiket kini disusun sepenuhnya lewat
+   "Pilih Laga Sendiri (Manual)" dengan filter Aman ≥70% tetap aktif.
+   ================================================================ */
 
 
 /* ================================================================
@@ -5953,8 +5943,14 @@ Views.standings = function () {
 };
 
 /* ================================================================
-   PREDIKSI AI — kumpulan prediksi dari berbagai sumber analitik
-   utk event besar mendatang, diurutkan confidence tertinggi
+   PREDIKSI AI — v5.6: SELALU 20 REKOMENDASI TERATAS.
+   Kandidat dipindai lebar (event populer lebih dulu, lalu backfill
+   seluruh laga mendatang, maks 60 kandidat), diprediksi, diurutkan
+   dari confidence tertinggi lalu diambil 20 teratas. Tiap kartu
+   memuat persentase pasar 1X2 (1 kandang / X seri / 2 tandang) dan
+   Over/Under 2.5 (≥70% disorot hijau, komponen plConfBreakdown).
+   Bebas laga ganda: pool sudah dideduplikasi per pertandingan
+   (Sources.dedupeFixtures, v5.6b) — satu laga maksimal 1 kartu.
    ================================================================ */
 Views.prediksi = function () {
   const page = document.getElementById('page');
@@ -5962,14 +5958,14 @@ Views.prediksi = function () {
   const pop = FOOTIQ_CONFIG.popular;
 
   /* Shell + skeleton dirender DULU supaya klik menu langsung responsif;
-     kalkulasi prediksi 30 laga (berat) dijalankan SETELAH frame pertama
-     tampil — tidak lagi memblokir main thread saat pindah halaman. */
+     kalkulasi prediksi maks 60 kandidat (berat) dijalankan SETELAH frame
+     pertama tampil — tidak memblokir main thread saat pindah halaman. */
   page.innerHTML = `
-    ${UI.pageHead('Prediksi AI — Konsensus Multi-Sumber', 'Kumpulan prediksi untuk event besar mendatang: ensemble model statistik (Poisson GF/GA real), rating kekuatan tim, kalibrasi konsensus odds bookmaker, dan histori musim. Diurutkan dari confidence tertinggi.', UI.srcNote())}
+    ${UI.pageHead('Prediksi AI — Konsensus Multi-Sumber', 'Selalu menampilkan 20 rekomendasi prediksi teratas dari seluruh laga mendatang — diurutkan dari Confidence Index tertinggi. Ensemble model statistik (Poisson GF/GA real), rating kekuatan tim, kalibrasi konsensus odds bookmaker, dan histori musim. Setiap kartu memuat persentase pasar 1X2 (menang kandang / seri / menang tandang) serta Over/Under 2.5.', UI.srcNote())}
     <div class="grid g4">
       <div class="kpi"><div class="ico green">${UI.icon('accuracy', 20)}</div><div><b>${acc.hitRate !== null ? acc.hitRate + '%' : '—'}</b><span>akurasi historis model</span></div></div>
       <div class="kpi"><div class="ico blue">${UI.icon('chart', 20)}</div><div><b>${acc.total}</b><span>pasar terevaluasi</span></div></div>
-      <div class="kpi"><div class="ico gold">${UI.icon('ball', 20)}</div><div><b id="pd-k3">—</b><span>laga populer diprediksi</span></div></div>
+      <div class="kpi"><div class="ico gold">${UI.icon('ball', 20)}</div><div><b id="pd-k3">—</b><span>rekomendasi teratas ditampilkan</span></div></div>
       <div class="kpi"><div class="ico red">${UI.icon('fire', 20)}</div><div><b id="pd-k4">—</b><span>prediksi confidence 70%+</span></div></div>
     </div>
     <div class="card" style="margin-top:14px">
@@ -5982,32 +5978,39 @@ Views.prediksi = function () {
       </div>
       <p class="tiny muted" style="margin-top:8px">Prediksi tersimpan dinilai otomatis setelah laga selesai — hasilnya mengalibrasi probabilitas model (terlihat di Mix Parlay AI).</p>
     </div>
-    <div class="sec-head"><h2>${UI.icon('ball', 19)} Prediksi Event Besar Mendatang</h2></div>
+    <div class="sec-head"><h2>${UI.icon('ball', 19)} 20 Rekomendasi Prediksi Teratas</h2><div class="spacer"></div><span class="tiny muted">diurutkan dari confidence tertinggi</span></div>
     <div id="pd-list" style="display:grid;gap:10px">${UI.skeleton(6)}</div>`;
 
-  /* hitung berat SETELAH shell tampil: prediksi 30 laga + meta tim real */
+  /* hitung berat SETELAH shell tampil: prediksi maks 60 kandidat
+     (event populer lebih dulu, lalu seluruh laga mendatang) -> top 20 */
   setTimeout(() => {
     if ((Router.current || '') !== '/prediksi') return;   /* user pindah menu -> batal */
     const box = document.getElementById('pd-list');
     if (!box) return;
-    const ups = Sources.upcoming().filter(m => pop ? pop.matchOK(m) : true);
-    const rows = U.sortBy(ups, 'start').slice(0, 30)
+    /* v5.6: kandidat dipindai lebar agar SELALU ada 20 rekomendasi teratas —
+       laga event populer mendapat prioritas, sisanya di-backfill dari semua
+       laga mendatang (pool sama dgn pencarian global & picker Mix Parlay) */
+    const ups = Sources.allUpcomingFallback();
+    const isPop = m => { try { return pop ? pop.matchOK(m) : true; } catch (e) { return false; } };
+    const kandidat = ups.filter(isPop).concat(ups.filter(m => !isPop(m))).slice(0, 60);
+    const rows = kandidat
       .map(m => { try { return { m, p: AIE.predict(m) }; } catch (e) { return null; } })
       .filter(Boolean)
-      .sort((a, b) => b.p.confidence - a.p.confidence);
+      .sort((a, b) => (b.p.confidence - a.p.confidence) || (new Date(a.m.start) - new Date(b.m.start)))
+      .slice(0, 20);
     const k3 = document.getElementById('pd-k3'); if (k3) k3.textContent = rows.length;
     const k4 = document.getElementById('pd-k4'); if (k4) k4.textContent = rows.filter(r => r.p.confidence >= 70).length;
-    box.innerHTML = rows.length ? rows.map(({ m, p }) => {
+    box.innerHTML = rows.length ? rows.map(({ m, p }, i) => {
         const cons = p.consensus || Sources.consensusFor(m);
         const top = p.picks[0];
-        const ou = p.markets['ou25'], bt = p.markets['btts'];
         const statPath = String(p.dataSource || '').includes('statistik');
         const realStat = !!(Sources.fsTeamMeta(m.home) && Sources.fsTeamMeta(m.away));
         const statLabel = realStat ? 'statistik LiveScore' : statPath ? 'statistik demo' : 'rating tim';
         return `<div class="match-row">
           <div class="teams" style="flex:1" onclick="Router.go('match/${encodeURIComponent(m.id)}')">
-            <div class="team-line"><span><b>${U.esc(m.home)}</b> <span class="muted">vs</span> <b>${U.esc(m.away)}</b></span><span class="tiny muted" style="margin-left:auto">${U.fmtDay(m.start)} ${U.fmtTime(m.start)} WITA</span></div>
-            <div class="meta tiny muted">${U.esc(m.flag || '⚽')} ${U.esc(m.league)} • rekomendasi: <b style="color:var(--accent)">${top ? U.esc(top.label) : '-'}</b> (${top ? U.pct(top.prob, 0) : '-'}) • O2.5 ${U.pct(ou.over, 0)} • BTTS ${U.pct(bt.yes, 0)}</div>
+            <div class="team-line"><span><b class="mono" style="color:var(--accent)">#${i + 1}</b>&nbsp;<b>${U.esc(m.home)}</b> <span class="muted">vs</span> <b>${U.esc(m.away)}</b></span><span class="tiny muted" style="margin-left:auto">${U.fmtDay(m.start)} ${U.fmtTime(m.start)} WITA</span></div>
+            <div class="meta tiny muted">${U.esc(m.flag || '⚽')} ${U.esc(m.league)} • rekomendasi: <b style="color:var(--accent)">${top ? U.esc(top.label) : '-'}</b> (${top ? U.pct(top.prob, 0) : '-'})</div>
+            ${Views.plConfBreakdown(p)}
             <div class="meta tiny" style="margin-top:4px">
               <span class="badge ${realStat ? 'green' : statPath ? 'gray' : 'gray'}">${statLabel}</span>
               ${cons && cons.live ? `<span class="badge green" style="margin-left:4px">pasar ${U.esc(cons.book || '')}</span>` : ''}
@@ -6020,7 +6023,7 @@ Views.prediksi = function () {
           </div>
         </div>`;
       }).join('')
-      : UI.empty('ball', 'Belum ada laga populer mendatang', 'Jadwal event besar masuk otomatis dari edge function Flashscore — coba muat ulang beberapa saat lagi.');
+      : UI.empty('ball', 'Belum ada laga mendatang', 'Jadwal pertandingan masuk otomatis dari edge function Flashscore — coba muat ulang beberapa saat lagi.');
   }, 30);
 };
 
