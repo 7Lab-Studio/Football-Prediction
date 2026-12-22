@@ -511,6 +511,17 @@ table.tbl{width:100%;border-collapse:collapse;font-size:13px}
 .parlay-leg .rm{width:30px;height:30px;border-radius:9px;display:grid;place-items:center;cursor:pointer;background:var(--danger-soft);color:var(--danger);border:none;transition:.15s}
 .parlay-leg .rm:hover{background:rgba(248,113,113,.25)}
 .parlay-leg .rm svg{width:14px;height:14px}
+/* v5.5: pil analisa confidence per pasar (hasil pencarian manual & Kaki Tiket).
+   Sel dgn probabilitas >= 70% (kategori Aman) disorot hijau; kaki yang sedang
+   dipilih di tiket ditandai garis aksen (.sel). Pil wrap rapi di layar kecil. */
+.pcb{display:flex;flex-wrap:wrap;gap:5px;align-items:center;margin-top:8px}
+.parlay-leg .pcb{grid-column:1/-1;margin-top:2px}
+.pcb .pcb-grp{font-size:10px;color:var(--muted2);font-weight:700;letter-spacing:.4px}
+.pcb-cell{display:inline-flex;align-items:center;gap:4px;padding:3px 9px;border-radius:999px;background:rgba(140,155,190,.09);border:1px solid transparent;font-size:11px;color:var(--muted2);white-space:nowrap}
+.pcb-cell b{color:var(--text);font-size:11.5px;font-weight:700}
+.pcb-cell.aman{background:rgba(34,197,94,.13);border-color:rgba(34,197,94,.5)}
+.pcb-cell.aman b{color:var(--win)}
+.pcb-cell.sel{border-color:var(--accent);box-shadow:inset 0 0 0 1px var(--accent)}
 .parlay-summary{position:sticky;bottom:0;background:linear-gradient(160deg, rgba(17,27,49,.96), rgba(10,15,28,.97));border:1px solid var(--stroke-strong);border-radius:16px;padding:18px;backdrop-filter:blur(12px)}
 [data-theme="light"] .parlay-summary{background:rgba(255,255,255,.95)}
 .parlay-summary .row{display:flex;justify-content:space-between;align-items:center;padding:7px 0;font-size:13px}
@@ -790,8 +801,8 @@ table.tbl{width:100%;border-collapse:collapse;font-size:13px}
 'use strict';
 
 const FOOTIQ_CONFIG = {
-  version: '4.1.0',   /* v5.4: menu dirapikan — Referensi hanya Pusat Liga; Analisis tanpa Tren & Streak/Banding Tim/Laporan; tanpa Odds & Bandar */
-  buildDate: '2026-12-21',
+  version: '4.1.0',   /* v5.5: pencarian manual Mix Parlay sinkron dgn pencarian global; standar Aman ≥70% di Pembangun Otomatis; analisa confidence 1X2 & O/U 2.5 pada kartu; menu Analisis (Simulator & Akurasi AI) dihapus penuh */
+  buildDate: '2026-12-22',
   brand: 'FootIQ AI',
   tagline: 'Prediksi Sepak Bola Cerdas Berbasis AI',
 
@@ -3882,9 +3893,6 @@ const UI = {
     { id: 'prediksi', label: 'Prediksi AI', icon: 'accuracy', plus: true },
     { id: 'value', label: 'Value Bets', icon: 'value' },
     { id: 'parlay', label: 'Mix Parlay AI', icon: 'parlay', plus: true },
-    { group: 'Analisis' },
-    { id: 'simulator', label: 'Simulator', icon: 'sim' },
-    { id: 'accuracy', label: 'Akurasi AI', icon: 'accuracy' },
     { group: 'Referensi' },
     { id: 'leagues', label: 'Pusat Liga', icon: 'league' },
     { group: 'Lainnya' },
@@ -4533,7 +4541,7 @@ Views.dashboard = async () => {
     <div class="grid g4">
       <div class="kpi"><div class="ico green">${UI.icon('ball', 22)}</div><div><b>${Sources.upcoming().length || DEMO.fixtures.length}</b><span>Pertandingan mendatang</span></div></div>
       <div class="kpi"><div class="ico blue">${UI.icon('live', 22)}</div><div><b>${Sources.live().length}</b><span>Sedang berjalan</span></div></div>
-      <div class="kpi"><div class="ico gold">${UI.icon('accuracy', 22)}</div><div><b>${acc.hitRate !== null ? acc.hitRate + '%' : '-'}</b><span>Akurasi AI (${acc.total || 0} pasar)</span></div></div>
+      <div class="kpi"><div class="ico gold">${UI.icon('accuracy', 22)}</div><div><b>${acc.hitRate !== null ? acc.hitRate + '%' : '-'}</b><span>Akurasi model (${acc.total || 0} pasar)</span></div></div>
       <div class="kpi"><div class="ico red">${UI.icon('wallet', 22)}</div><div><b>${U.idr(st.bankroll.balance)}</b><span>Bankroll aktif</span></div></div>
     </div>
 
@@ -4800,7 +4808,6 @@ Views.match = async function (params) {
       <button class="btn btn-ghost sm" id="md-remind">${UI.icon('clock', 15)} Ingatkan Kickoff</button>
       <button class="btn btn-ghost sm" id="md-bm">${UI.icon('bookmark', 15)} ${Store.isBookmarked(m.id) ? 'Tersimpan' : 'Simpan Laga'}</button>
       <button class="btn btn-accent sm" id="md-parlay">${UI.icon('parlay', 15)} Tambah ke Akumulator</button>
-      <button class="btn btn-gold sm" onclick="Router.go('simulator?m=${encodeURIComponent(m.id)}')">${UI.icon('sim', 15)} Simulasi</button>
     </div>
 
     ${(() => {
@@ -4901,7 +4908,7 @@ Views.match = async function (params) {
               <div><b style="font-size:12.5px">${U.esc(s.nm)}</b><div class="tiny muted" style="margin-top:2px">${U.esc(s.ds)}</div></div>
             </div>`).join('')}
           </div>
-          <p class="tiny muted" style="margin-top:6px">Tingkat keakuratan historis model terpantau otomatis di halaman <a href="#/accuracy" style="color:var(--accent)">Akurasi AI</a>.</p>
+          <p class="tiny muted" style="margin-top:6px">Tingkat keakuratan historis model dievaluasi otomatis setelah laga selesai dan dipakai mengalibrasi probabilitas tiket.</p>
         </div>`;
       })()}
 
@@ -4990,7 +4997,7 @@ Views.match = async function (params) {
       matchId: m.id, matchLabel: pred.matchLabel, kickoff: m.start, league: m.league,
       picks: pred.picks, markets: pred.markets, confidence: pred.confidence, lh: pred.lh, la: pred.la,
     });
-    UI.toast('Prediksi disimpan — pantau akurasinya di menu Akurasi AI', 'success', 'Tersimpan');
+    UI.toast('Prediksi disimpan — akurasi model terus dikalibrasi otomatis dari hasil laga', 'success', 'Tersimpan');
     document.getElementById('md-save').innerHTML = UI.icon('check', 15) + ' Prediksi Tersimpan';
   });
   document.getElementById('md-remind').addEventListener('click', () => Notify.kickoffReminder(m));
@@ -5472,8 +5479,8 @@ Views.value = async function () {
    Mode: pembangun otomatis, pilih laga sendiri (manual), analisa
    tingkat keakuratan & kemenangan, simpan + penilaian hasil.
    ================================================================ */
-Views._pl = { n: 4, minConf: 62, needEv: true };
-Views._plP = { q: '', preds: {} };
+Views._pl = { n: 4, minConf: 70, needEv: true };   /* v5.5: standar Aman — confidence minimal 70% */
+Views._plP = { q: '', preds: {}, amanOnly: true };  /* v5.5: filter 'Hanya laga aman' bawaan AKTIF */
 
 /* opsi pilihan utk satu laga di picker: model terbaik + 1X2 + O/U 2.5 + BTTS */
 Views.plPickOptions = function (m) {
@@ -5507,40 +5514,102 @@ Views.plRiskLabel = function (prob, n) {
   return [['Rendah / Aman', 'green'], ['Sedang / Waspada', 'gold'], ['Tinggi / Berisiko', 'red']][lvl];
 };
 
-/* hasil pencarian manual (v5.3): KOSONG sampai pengguna mengetik >= 2 huruf —
-   tidak ada laga yang dimuat/dicentang otomatis. Dirender hanya ke #plp-results
-   (tanpa re-render halaman) agar fokus & posisi kursor kotak pencarian tetap ada.
-   Maks 10 hasil; laga yang sudah masuk tiket bertanda "di tiket" + tombol hapus. */
+/* v5.5: rincian analisa confidence per pasar utama — 1X2 (1/X/2) & O/U 2.5.
+   Dipakai kartu hasil pencarian manual & baris Kaki Tiket. Sel dengan
+   probabilitas >= 70% (kategori Aman) disorot hijau; sel yang sedang menjadi
+   pilihan kaki tiket ditandai garis aksen (.sel). */
+Views.plConfBreakdown = function (pred, selKey) {
+  if (!pred || !pred.markets) return '';
+  const m1 = pred.markets['1x2'], ou = pred.markets['ou25'];
+  if (!m1 || !ou) return '';
+  const AMAN = .70;
+  const cell = (key, lbl, p) => {
+    if (!(p > 0)) return '';
+    const aman = p >= AMAN;
+    return `<span class="pcb-cell${aman ? ' aman' : ''}${selKey && selKey === key ? ' sel' : ''}" title="${U.esc(lbl)} — confidence model ${U.pct(p, 0)}${aman ? ' (Aman ≥70%)' : ''}"><b>${U.esc(lbl)}</b> ${U.pct(p, 0)}</span>`;
+  };
+  return `<div class="pcb">
+    <span class="pcb-grp">1X2</span>
+    ${cell('1x2:h', '1 (Kandang)', m1.h)}
+    ${cell('1x2:d', 'X (Seri)', m1.d)}
+    ${cell('1x2:a', '2 (Tandang)', m1.a)}
+    <span class="pcb-grp" style="margin-left:8px">O/U 2.5</span>
+    ${cell('ou25:over', 'Over', ou.over)}
+    ${cell('ou25:under', 'Under', ou.under)}
+  </div>`;
+};
+
+/* v5.5: prediksi utk satu laga dengan cache — dipakai picker manual, filter
+   Aman (≥70%), dan rincian confidence di Kaki Tiket. */
+Views.plPredFor = function (m) {
+  if (!m) return null;
+  const cache = this._plP.preds;
+  if (cache[m.id]) return cache[m.id];
+  try { const p = AIE.predict(m); cache[m.id] = p; return p; }
+  catch (e) { return null; }
+};
+
+/* hasil pencarian manual (v5.5): sumber data SAMA PERSIS dengan pencarian
+   global di header (SearchCtl) — pool Sources.allUpcomingFallback() TANPA
+   filter populer, mencocokkan nama tim home/away + liga. KOSONG sampai
+   pengguna mengetik >= 2 huruf — tidak ada laga yang dimuat otomatis.
+   Filter bawaan "Hanya laga aman (≥70%)" menyembunyikan laga dengan
+   Confidence Index di bawah 70% (kategori berisiko). Dirender hanya ke
+   #plp-results (tanpa re-render halaman) agar fokus & posisi kursor kotak
+   pencarian tetap ada. Maks 12 hasil; tiap kartu memuat rincian confidence
+   1X2 & O/U 2.5 (>= 70% disorot hijau) + pill confidence laga. */
 Views._plRenderResults = function () {
   const box = document.getElementById('plp-results');
   if (!box) return;
   const legs = Store.state.parlayLegs || [];
-  const q = String(this._plP.q || '').trim();
+  const cfgP = this._plP;
+  const q = String(cfgP.q || '').trim();
   const emptyBox = (title, desc) => { box.innerHTML = `<div style="padding:20px 14px;text-align:center;border:1px dashed var(--stroke);border-radius:12px"><b style="font-size:13px">${title}</b><div class="tiny muted" style="margin-top:4px;line-height:1.6">${desc}</div></div>`; };
   if (q.length < 2) {
     emptyBox('Belum ada pertandingan dipilih', 'Silakan cari dan pilih tim atau laga di atas (maksimal 20 pilihan).<br>Ketik minimal 2 huruf — mis. "arsenal", "city", "la liga".');
     return;
   }
   const ql = q.toLowerCase();
-  const pop = FOOTIQ_CONFIG.popular;
-  const res = U.sortBy(Sources.upcoming().filter(m => (pop ? pop.matchOK(m) : true) &&
-    ((m.home + ' ' + m.away + ' ' + (m.league || '')).toLowerCase().includes(ql))), 'start').slice(0, 10);
-  if (!res.length) { emptyBox('Tidak ada laga cocok untuk "' + U.esc(q) + '"', 'Coba potongan nama klub (mis. "madrid"), nama liga, atau kata kunci lain.'); return; }
+  /* v5.5: sinkron dengan pencarian global — pool & cara mencocokkan identik
+     dgn SearchCtl.results() (tim home/away + liga, tanpa filter populer) */
+  let pool = Sources.allUpcomingFallback().filter(m =>
+    ((m.home || '') + ' ' + (m.away || '') + ' ' + (m.league || '')).toLowerCase().includes(ql));
+  let hiddenLow = 0;
+  if (cfgP.amanOnly) {
+    const before = pool.length;
+    pool = pool.filter(m => { const p = this.plPredFor(m); return !!(p && p.confidence >= 70); });
+    hiddenLow = before - pool.length;
+  }
+  const res = U.sortBy(pool, 'start').slice(0, 12);
+  if (!res.length) {
+    emptyBox('Tidak ada laga cocok untuk "' + U.esc(q) + '"',
+      hiddenLow
+        ? hiddenLow + ' laga cocok disembunyikan filter "Hanya laga aman (≥70%)" — matikan filter di atas untuk melihatnya, atau coba kata kunci lain.'
+        : 'Coba potongan nama klub (mis. "madrid"), nama liga, atau kata kunci lain.');
+    return;
+  }
   const full = legs.length >= 20;
   box.innerHTML = `<div class="leg-picker">${res.map(m => {
+    const pred = this.plPredFor(m);
     const opts = this.plPickOptions(m);
     if (!opts.length) return '';
     const inTicket = legs.find(l => l.matchId === m.id);
-    return `<div class="leg-picker-row">
-      <div style="min-width:0">
-        <b style="font-size:12.5px">${U.esc(m.home)} <span class="muted">vs</span> ${U.esc(m.away)}</b>
-        <div class="meta">${U.esc(m.flag || '⚽')} ${U.esc(m.league)} • ${U.fmtDay(m.start)} ${U.fmtTime(m.start)} WITA</div>
+    return `<div class="leg-picker-row" style="display:block">
+      <div style="display:flex;justify-content:space-between;gap:8px;align-items:flex-start">
+        <div style="min-width:0">
+          <b style="font-size:12.5px">${U.esc(m.home)} <span class="muted">vs</span> ${U.esc(m.away)}</b>
+          <div class="meta" style="margin-top:3px">${U.esc(m.flag || '⚽')} ${U.esc(m.league)} • ${U.fmtDay(m.start)} ${U.fmtTime(m.start)} WITA</div>
+        </div>
+        ${pred ? UI.confPill(pred.confidence) : ''}
       </div>
+      ${Views.plConfBreakdown(pred)}
+      <div style="display:flex;gap:8px;align-items:center;flex-wrap:wrap;margin-top:9px">
       ${inTicket
         ? `<span class="badge green" style="white-space:nowrap">di tiket ✓</span>
            <button class="rm" data-plp-rm="${U.esc(m.id)}" title="Hapus dari tiket" style="width:28px;height:28px;border-radius:8px;display:grid;place-items:center;background:var(--danger-soft);color:var(--danger);border:none;cursor:pointer">${UI.icon('close', 13)}</button>`
-        : `<select class="input" data-plp-sel="${U.esc(m.id)}" style="font-size:12px"${full ? ' disabled' : ''}>${opts.map(o => `<option value="${o.market}:${o.pick}">${U.esc(o.label)} • ${U.pct(o.prob, 0)} @${U.fmtOdds(o.odds)}</option>`).join('')}</select>
+        : `<select class="input" data-plp-sel="${U.esc(m.id)}" style="flex:1;min-width:150px;font-size:12px"${full ? ' disabled' : ''}>${opts.map(o => `<option value="${o.market}:${o.pick}">${U.esc(o.label)} • ${U.pct(o.prob, 0)} @${U.fmtOdds(o.odds)}</option>`).join('')}</select>
            <button class="btn btn-primary sm" data-plp-add="${U.esc(m.id)}"${full ? ' disabled' : ''}>+ Pilih</button>`}
+      </div>
     </div>`;
   }).join('')}</div>
   ${full ? '<p class="tiny" style="color:var(--gold);margin-top:8px">Kuota penuh (20/20) — hapus satu kaki di Kaki Tiket bila ingin menambah laga lain.</p>' : ''}`;
@@ -5611,7 +5680,7 @@ Views.parlay = function () {
   const spLost = savedParlays.filter(p => p.parlayStatus === 'kalah').length;
 
   page.innerHTML = `
-    ${UI.pageHead('Mix Parlay AI', 'Susun mix parlay 3–20 laga: pembangun otomatis atau pilih laga sendiri, lengkap dengan analisa tingkat keakuratan, probabilitas kemenangan, dan penyimpanan tiket.',
+    ${UI.pageHead('Mix Parlay AI', 'Susun mix parlay 3–20 laga dengan standar Aman (confidence ≥ 70%): pembangun otomatis atau pilih laga sendiri — lengkap analisa confidence 1X2 & O/U 2.5, probabilitas kemenangan, dan penyimpanan tiket.',
       '<span class="badge green">MIX PARLAY</span>')}
     <div class="grid g32">
       <div>
@@ -5622,8 +5691,8 @@ Views.parlay = function () {
             <div class="segment">${[3, 5, 8, 10, 15, 20].map(n => `<button class="${cfg.n === n ? 'on' : ''}" data-n="${n}">${n}</button>`).join('')}</div>
           </div>
           <div style="display:flex;gap:10px;flex-wrap:wrap;align-items:center;margin-bottom:14px">
-            <span class="tiny muted">Confidence minimal:</span>
-            <div class="segment">${[55, 62, 70].map(c => `<button class="${cfg.minConf === c ? 'on' : ''}" data-c="${c}">${c}%</button>`).join('')}</div>
+            <span class="tiny muted">Confidence minimal (kategori Aman):</span>
+            <div class="segment">${[70, 75, 80].map(c => `<button class="${cfg.minConf === c ? 'on' : ''}" data-c="${c}">${c}%</button>`).join('')}</div>
           </div>
           <div style="display:flex;gap:10px;flex-wrap:wrap;align-items:center">
             <span class="tiny muted">Syarat:</span>
@@ -5633,15 +5702,16 @@ Views.parlay = function () {
             <button class="btn btn-primary" id="pl-build">${UI.icon('brain', 15)} Bangun Akumulator</button>
             <button class="btn btn-ghost" id="pl-clear">${UI.icon('trash', 15)} Kosongkan</button>
           </div>
-          <p class="tiny muted" style="margin-top:12px">Algoritma memindai pertandingan event besar mendatang, mengambil rekomendasi tertinggi per laga (maks 1 kaki per laga), lalu menyusun tiket dengan EV gabungan terbaik.</p>
+          <p class="tiny muted" style="margin-top:12px">Standar Aman (v5.5): algoritma hanya memproses laga dengan Confidence Index ≥ ambang dan pilihan berprobabilitas ≥ ambang (kategori Aman) — laga/opsi di bawah ambang disembunyikan dan dikecualikan dari hasil pemindaian maupun rekomendasi. Rekomendasi tertinggi per laga (maks 1 kaki per laga) disusun dengan EV gabungan terbaik.</p>
         </div>
 
         <div class="card" style="margin-bottom:16px">
           <div class="card-title">${UI.icon('ball', 18)} Pilih Laga Sendiri (Manual)</div>
-          <p class="tiny muted" style="margin-bottom:10px">Ketik nama klub atau liga — laga event besar yang cocok muncul otomatis (autocomplete). Pilih jenis taruhan per laga (rekomendasi model / 1X2 / Over-Under / BTTS), lalu tekan “+ Pilih”. Setiap laga bisa dihapus kapan saja dari daftar maupun Kaki Tiket. Kuota: 3–20 kaki.</p>
+          <p class="tiny muted" style="margin-bottom:10px">Sumber data sama persis dengan pencarian global di header — seluruh tim, liga, dan jadwal pertandingan yang bisa dicari di sana juga muncul di sini. Ketik nama klub/liga, pilih jenis taruhan per laga (rekomendasi model / 1X2 / Over-Under / BTTS), lalu tekan “+ Pilih”. Kuota: 3–20 kaki.</p>
           <div style="display:flex;gap:10px;flex-wrap:wrap;align-items:center">
             <input class="input" id="plp-q" style="flex:1;min-width:170px;max-width:340px" placeholder="Cari tim / liga — mis. Arsenal, La Liga…" value="${U.esc(cfgP.q)}" autocomplete="off">
             <span class="badge ${legs.length >= 20 ? 'red' : legs.length >= 3 ? 'green' : 'gray'}" style="white-space:nowrap">Terpilih: <b>${legs.length}</b> / 20</span>
+            <span class="chip ${cfgP.amanOnly ? 'on' : ''}" id="plp-aman" style="cursor:pointer" title="Sembunyikan laga dengan Confidence Index di bawah 70%">Hanya laga aman (≥70%)</span>
           </div>
           <div id="plp-results" style="margin-top:8px"></div>
         </div>
@@ -5651,15 +5721,20 @@ Views.parlay = function () {
           const a = cal[l.market] || cal._overall;
           const adj = (a && a.n >= 5) ? Math.min(.95, Math.max(.02, l.prob * a.factor)) : l.prob;
           const verdict = l.prob >= .7 ? ['Aman', 'green'] : l.prob >= .55 ? ['Waspada', 'gold'] : ['Berisiko', 'red'];
+          /* v5.5: rincian confidence per pasar utk laga kaki ini (bila laga masih
+             ada di data) — pilihan kaki ditandai garis aksen */
+          const bp = this.plPredFor(Sources.matchById(l.matchId));
           return `<div class="parlay-leg" style="margin-bottom:10px">
             <b class="mono" style="color:var(--accent)">${i + 1}</b>
             <div class="pick">
               <b>${U.esc(l.pickLabel)}</b>
               <span class="tiny muted">${U.esc(l.matchLabel)} • ${U.esc(l.league || '')}</span>
               <span class="tiny">Probabilitas ${U.pct(l.prob, 0)} • terkalibrasi ${U.pct(adj, 0)} <span class="badge ${verdict[1]}" style="margin-left:4px">${verdict[0]}</span></span>
+              ${l.conf != null ? `<span class="tiny muted">Confidence Index laga: <b style="color:var(--text)">${l.conf}%</b></span>` : ''}
             </div>
             <div class="mono" style="font-weight:800;font-size:16px">${U.fmtOdds(l.odds)}</div>
             <button class="rm" data-rm="${U.esc(l.matchId)}" title="Hapus kaki">${UI.icon('close', 13)}</button>
+            ${Views.plConfBreakdown(bp, l.market + ':' + l.pick)}
           </div>`;
         }).join('')
         : UI.empty('parlay', 'Tiket masih kosong', 'Belum ada pertandingan dipilih — cari dan pilih laga pada kotak pencarian di atas (maksimal 20 pilihan), atau gunakan Pembangun Otomatis. Minimal 3 kaki agar tiket mix parlay sah.')}
@@ -5759,6 +5834,9 @@ Views.parlay = function () {
   const qi = document.getElementById('plp-q');
   qi.addEventListener('input', U.debounce(() => { cfgP.q = qi.value; this._plRenderResults(); }, 250));
   this._plRenderResults();
+  /* v5.5: chip filter "Hanya laga aman (≥70%)" */
+  const amanChip = document.getElementById('plp-aman');
+  if (amanChip) amanChip.addEventListener('click', () => { cfgP.amanOnly = !cfgP.amanOnly; Views.parlay(); });
 
   /* interaksi: salin & simpan tiket (kartu Kesimpulan v5.3) + ekspor CSV (Ringkasan) */
   const csvBtn = document.getElementById('pl-csv');
@@ -5828,11 +5906,14 @@ Views.buildParlay = function () {
       for (const m of matches) {
         let p;
         try { p = AIE.predict(m); } catch (e) { continue; }
+        /* standar Aman (v5.5): laga Confidence Index >= ambang DAN pilihan
+           (probabilitas pasar) >= ambang — kategori berisiko dikecualikan */
         if (p.confidence < cfg.minConf) continue;
+        const minP = cfg.minConf / 100;
         /* kandidat: value bet terbaik, atau pick utama bila +EV tak wajib */
         const pool = [];
-        for (const vb of p.valueBets) pool.push({ match: m, market: vb.market, pick: vb.pick, pickLabel: vb.label, prob: vb.prob, odds: vb.odds, ev: vb.ev, conf: p.confidence, matchLabel: p.matchLabel, league: m.league });
-        if (!cfg.needEv || !pool.length) {
+        for (const vb of p.valueBets) if (vb.prob >= minP) pool.push({ match: m, market: vb.market, pick: vb.pick, pickLabel: vb.label, prob: vb.prob, odds: vb.odds, ev: vb.ev, conf: p.confidence, matchLabel: p.matchLabel, league: m.league });
+        if ((!cfg.needEv || !pool.length) && p.picks[0] && p.picks[0].prob >= minP) {
           const cons = Sources.consensusFor(m);
           const top = p.picks[0];
           let odds = top.fair;
@@ -5843,14 +5924,16 @@ Views.buildParlay = function () {
         if (pool.length) candidates.push(U.sortBy(pool, 'ev')[0]);
       }
       const picked = U.sortBy(candidates, 'ev').slice(0, cfg.n);
-      if (!picked.length) { UI.toast('Tidak ada kandidat memenuhi syarat — coba turunkan confidence atau matakan syarat +EV', 'warn', 'Akumulator'); return; }
+      if (!picked.length) { UI.toast('Tidak ada laga kategori Aman (confidence ≥ ' + cfg.minConf + '%) — matakan syarat +EV atau coba lagi nanti', 'warn', 'Akumulator'); return; }
       Store.state.parlayLegs = [];
       picked.forEach(c => Store.addParlayLeg({
         matchId: c.match.id, matchLabel: c.matchLabel, market: c.market, pick: c.pick, pickLabel: c.pickLabel,
         prob: c.prob, odds: +c.odds, ev: +(c.prob * c.odds - 1).toFixed(3), conf: c.conf, league: c.league, kickoff: c.match.start,
       }));
       Store.save();
-      UI.toast(picked.length + ' kaki tersusun dengan EV gabungan terbaik', 'success', 'Mix Parlay AI');
+      UI.toast(picked.length < cfg.n
+        ? picked.length + ' kaki aman tersusun — kandidat ≥' + cfg.minConf + '% terbatas hari ini'
+        : picked.length + ' kaki tersusun dengan EV gabungan terbaik', 'success', 'Mix Parlay AI');
       Views.parlay();
     } finally {
       btn.disabled = false; btn.innerHTML = UI.icon('brain', 15) + ' Bangun Akumulator';
@@ -5897,7 +5980,7 @@ Views.prediksi = function () {
         <div style="padding:9px 12px;border-radius:10px;background:rgba(255,255,255,.03);border:1px solid var(--stroke)"><b style="font-size:12.5px">3. Konsensus Pasar Bookmaker</b><div class="tiny muted" style="margin-top:3px">odds rata-rata SharpAPI 87+ sportsbook (sumber paling kalibrasi) — bila laga ter-cover</div></div>
         <div style="padding:9px 12px;border-radius:10px;background:rgba(255,255,255,.03);border:1px solid var(--stroke)"><b style="font-size:12.5px">4. Historis & Form</b><div class="tiny muted" style="margin-top:3px">H2H musim, form 5 laga, BTTS/Over rate (halaman H2H laga)</div></div>
       </div>
-      <p class="tiny muted" style="margin-top:8px">Akurasi tiap sumber dipantau otomatis di halaman <a href="#/accuracy" style="color:var(--accent)">Akurasi AI</a> — prediksi tersimpan dinilai setelah laga selesai.</p>
+      <p class="tiny muted" style="margin-top:8px">Prediksi tersimpan dinilai otomatis setelah laga selesai — hasilnya mengalibrasi probabilitas model (terlihat di Mix Parlay AI).</p>
     </div>
     <div class="sec-head"><h2>${UI.icon('ball', 19)} Prediksi Event Besar Mendatang</h2></div>
     <div id="pd-list" style="display:grid;gap:10px">${UI.skeleton(6)}</div>`;
@@ -6273,67 +6356,12 @@ Views.compare = function () {
 };
 
 /* ================================================================
-   AKURASI AI
+   AKURASI AI — DIHAPUS PENUH (v5.5): menu Analisis dinonaktifkan
+   permintaan pengguna (halaman, routing, dan komponennya dihapus).
+   Evaluasi otomatis (StatsE.autoEvaluate) tetap berjalan di latar
+   belakang untuk kalibrasi probabilitas & win-rate tiket tersimpan
+   di halaman Mix Parlay AI. Hash lama #/accuracy -> halaman 404.
    ================================================================ */
-Views.accuracy = function () {
-  const page = document.getElementById('page');
-  const acc = StatsE.accuracy();
-  const preds = Store.state.predictions;
-  const evaluated = preds.filter(p => p.evaluated);
-  const pending = preds.filter(p => !p.evaluated);
-
-  page.innerHTML = `
-    ${UI.pageHead('Akurasi AI', 'Pelacakan performa historis model — setiap prediksi tersimpan dievaluasi otomatis setelah laga selesai.')}
-    <div class="grid g4">
-      <div class="kpi"><div class="ico green">${UI.icon('accuracy', 20)}</div><div><b>${acc.hitRate !== null ? acc.hitRate + '%' : '—'}</b><span>tingkat kenaikan</span></div></div>
-      <div class="kpi"><div class="ico blue">${UI.icon('chart', 20)}</div><div><b>${acc.brier !== null ? acc.brier : '—'}</b><span>skor Brier (lebih kecil lebih baik)</span></div></div>
-      <div class="kpi"><div class="ico gold">${UI.icon('ball', 20)}</div><div><b>${acc.total}</b><span>pasar dievaluasi</span></div></div>
-      <div class="kpi"><div class="ico red">${UI.icon('clock', 20)}</div><div><b>${pending.length}</b><span>menunggu hasil laga</span></div></div>
-    </div>
-
-    <div class="grid g2" style="margin-top:18px">
-      <div class="card"><div class="card-title">${UI.icon('chart', 18)} Kenaikan per Pasar</div>
-        ${acc.byMarket.length ? Charts.hbars(acc.byMarket.map(bm => ({
-          label: ({ '1x2': '1X2', ou25: 'O/U 2.5', btts: 'BTTS' }[bm.market] || bm.market),
-          value: bm.rate, color: bm.rate >= 55 ? 'var(--accent)' : bm.rate >= 45 ? 'var(--accent2)' : 'var(--lose)' })), { suffix: '%' })
-        : '<p class="tiny muted">Belum ada prediksi ter evaluasi — simpan prediksi dari halaman detail laga, lalu buka kembali setelah pertandingan selesai.</p>'}
-      </div>
-      <div class="card"><div class="card-title">${UI.icon('brain', 18)} Cara Evaluasi</div>
-        <div class="explain" style="font-size:12.5px">
-          <b>Cara kerja pelacakan akurasi:</b>
-          <ul style="margin:8px 0 0 16px">
-            <li>Simpan prediksi dari halaman detail pertandingan.</li>
-            <li>Setelah laga selesai, model membandingkan pilihan utama (1X2, Over/Under 2.5, BTTS) dengan hasil nyata.</li>
-            <li>Hit rate = kenaikan / total pasar; Brier mengukur kalibrasi probabilitas (0 sempurna).</li>
-            <li>Data tersimpan lokal & tersinkron ke cloud bila login aktif.</li>
-          </ul>
-        </div>
-      </div>
-    </div>
-
-    <div class="sec-head"><h2>${UI.icon('report', 19)} Riwayat Prediksi</h2><div class="spacer"></div>
-      <button class="btn btn-ghost sm" id="ac-eval">${UI.icon('check', 14)} Evaluasi hasil selesai</button></div>
-    ${preds.length ? `<div class="tbl-wrap"><table class="tbl">
-      <thead><tr><th>Pertandingan</th><th>Rekomendasi</th><th class="num">Conf.</th><th>Status</th><th>Hasil</th></tr></thead>
-      <tbody>${preds.slice(0, 25).map(p => `<tr>
-        <td><b>${U.esc(p.matchLabel)}</b><br><span class="tiny muted">${U.esc(p.league || '')} • ${p.kickoff ? U.fmtShort(p.kickoff) : ''}</span></td>
-        <td>${p.picks && p.picks[0] ? U.esc(p.picks[0].label) : '-'}<br><span class="tiny muted">${p.picks && p.picks[0] ? U.pct(p.picks[0].prob) : ''}</span></td>
-        <td class="num">${p.confidence}%</td>
-        <td>${p.evaluated ? '<span class="badge green">selesai</span>' : '<span class="badge gold">menunggu</span>'}</td>
-        <td>${p.evaluated ? (Object.entries(p.evalRes || {}).map(([mk, ev]) =>
-          `<span class="badge ${ev.hit ? 'green' : 'red'}" style="margin:1px">${({ '1x2': '1X2', ou25: 'O/U', btts: 'BTTS' }[mk] || mk)} ${ev.hit ? '✓' : '✗'}</span>`).join(' '))
-        : p.score ? 'menunggu evaluasi' : '-'}</td>
-      </tr>`).join('')}</tbody>
-    </table></div>`
-    : UI.empty('accuracy', 'Belum ada prediksi tersimpan', 'Buka detail pertandingan lalu klik "Simpan Prediksi" untuk mulai memantau akurasi.')}`;
-
-  document.getElementById('ac-eval').addEventListener('click', async () => {
-    UI.toast('Mengevaluasi prediksi yang sudah selesai…', 'info', 'Akurasi');
-    await StatsE.autoEvaluate();
-    Views.accuracy();
-    UI.toast('Evaluasi selesai', 'success', 'Akurasi');
-  });
-};
 
 /* ================================================================
    LAPORAN — DIHAPUS (v5.4): fitur dinonaktifkan permintaan pengguna.
@@ -6347,113 +6375,11 @@ Views.reports = function () {
 };
 
 /* ================================================================
-   SIMULATOR MONTE CARLO
+   SIMULATOR MONTE CARLO — DIHAPUS PENUH (v5.5): menu Analisis
+   dinonaktifkan permintaan pengguna (halaman, routing, state _sim,
+   dan simRender dihapus). Sim.monteCarlo tetap ada — masih dipakai
+   simulasi cepat di halaman detail laga. Hash lama #/simulator -> 404.
    ================================================================ */
-Views._sim = { matchId: '', hb: 1, ab: 1, rcA: false, rcH: false, rain: false, iters: 10000, last: null };
-
-Views.simulator = function (params) {
-  const page = document.getElementById('page');
-  const st = this._sim;
-  if (params && params.query && params.query.m) st.matchId = decodeURIComponent(params.query.m);
-  const ups = Sources.allUpcomingFallback().slice(0, 80);
-  if (!st.matchId && ups.length) st.matchId = ups[0].id;
-  const m = st.matchId === 'custom' ? null : (Sources.matchById(st.matchId) || ups[0] || null);
-  if (m && m.id !== st.matchId) st.matchId = m.id;
-
-  page.innerHTML = `
-    ${UI.pageHead('Simulator Monte Carlo', 'Jalankan 10.000 iterasi pertandingan dari model Poisson — sesuaikan skenario dan lihat perubahan probabilitas.')}
-    <div class="grid g32">
-      <div>
-        <div class="card" style="margin-bottom:16px">
-          <div class="field"><label>Pertandingan</label>
-            <select class="select" id="sim-match">
-              <option value="custom" ${st.matchId === 'custom' ? 'selected' : ''}>— kustom (masukkan xG manual) —</option>
-              ${ups.map(u => `<option value="${U.esc(u.id)}" ${u.id === st.matchId ? 'selected' : ''}>${U.esc(u.home)} vs ${U.esc(u.away)} • ${U.esc(u.leagueShort || u.league)}</option>`).join('')}
-            </select></div>
-          <div id="sim-custom" style="display:${st.matchId === 'custom' ? 'grid' : 'none'};gap:10px">
-            <div class="field"><label>xG Tim Rumah</label><input class="input" id="sim-lh" type="number" step="0.05" min="0.05" max="5" value="1.5"></div>
-            <div class="field"><label>xG Tim Tandang</label><input class="input" id="sim-la" type="number" step="0.05" min="0.05" max="5" value="1.1"></div>
-          </div>
-          <div style="margin-top:6px">
-            <div class="field"><label>Boost performa tim rumah × <b id="sim-hbv">${st.hb.toFixed(2)}</b></label>
-              <input class="range" id="sim-hb" type="range" min="0.5" max="1.5" step="0.02" value="${st.hb}"></div>
-            <div class="field"><label>Boost performa tim tandang × <b id="sim-abv">${st.ab.toFixed(2)}</b></label>
-              <input class="range" id="sim-ab" type="range" min="0.5" max="1.5" step="0.02" value="${st.ab}"></div>
-          </div>
-          <div class="pill-row" style="margin:10px 0">
-            <span class="chip ${st.rcA ? 'on' : ''}" id="sim-rca">Kartu merah tim tandang</span>
-            <span class="chip ${st.rcH ? 'on' : ''}" id="sim-rch">Kartu merah tim rumah</span>
-            <span class="chip ${st.rain ? 'on' : ''}" id="sim-rain">Hujan (gol -8%)</span>
-          </div>
-          <div style="display:flex;gap:10px;align-items:center">
-            <div class="segment">${[5000, 10000, 25000].map(n => `<button class="${st.iters === n ? 'on' : ''}" data-it="${n}">${(n / 1000)}k</button>`).join('')}</div>
-            <button class="btn btn-primary" id="sim-run" style="margin-left:auto">${UI.icon('sim', 15)} Jalankan</button>
-          </div>
-        </div>
-
-        ${m ? `<div class="card">
-          <div class="card-title">${UI.icon('brain', 18)} Parameter Model Dasar</div>
-          <p class="tiny muted" style="line-height:1.8">
-            <b>${U.esc(m.home)}</b> xG dasar <b class="mono">${AIE.lambdas(m).lh}</b> •
-            <b>${U.esc(m.away)}</b> xG dasar <b class="mono">${AIE.lambdas(m).la}</b><br>
-            Nilai diambil dari statistik musim + kalibrasi konsensus pasar. Skenario di atas mengalikannya.
-          </p>
-        </div>` : ''}
-      </div>
-      <div id="sim-out">${this._sim.last ? this.simRender(this._sim.last) : UI.empty('sim', 'Belum ada simulasi', 'Atur skenario lalu klik "Jalankan".')}</div>
-    </div>`;
-
-  const sel = document.getElementById('sim-match');
-  sel.addEventListener('change', () => { st.matchId = sel.value; Views.simulator(); });
-  const hb = document.getElementById('sim-hb'), ab = document.getElementById('sim-ab');
-  hb.addEventListener('input', () => { st.hb = +hb.value; document.getElementById('sim-hbv').textContent = st.hb.toFixed(2); });
-  ab.addEventListener('input', () => { st.ab = +ab.value; document.getElementById('sim-abv').textContent = st.ab.toFixed(2); });
-  const tgl = (id, k) => document.getElementById(id).addEventListener('click', () => { st[k] = !st[k]; Views.simulator(); });
-  tgl('sim-rca', 'rcA'); tgl('sim-rch', 'rcH'); tgl('sim-rain', 'rain');
-  U.$$('[data-it]').forEach(b => b.addEventListener('click', () => { st.iters = +b.dataset.it; Views.simulator(); }));
-  document.getElementById('sim-run').addEventListener('click', () => {
-    let lh, la, label;
-    if (st.matchId === 'custom') {
-      lh = +document.getElementById('sim-lh').value || 1.5; la = +document.getElementById('sim-la').value || 1.1; label = 'Skenario Kustom';
-    } else {
-      const mm = Sources.matchById(st.matchId) || m;
-      const lam = AIE.lambdas(mm); lh = lam.lh; la = lam.la; label = mm.home + ' vs ' + mm.away;
-    }
-    const res = Sim.monteCarlo(lh, la, st.iters, { homeBoost: st.hb, awayBoost: st.ab, redCardAway: st.rcA, redCardHome: st.rcH, rain: st.rain });
-    st.last = { ...res, label, lh: lh * st.hb * (st.rcA ? 1.18 : 1) * (st.rain ? .92 : 1), la: la * st.ab * (st.rcH ? 1.18 : 1) * (st.rain ? .92 : 1) };
-    document.getElementById('sim-out').innerHTML = this.simRender(st.last);
-    UI.toast(st.iters.toLocaleString('id-ID') + ' iterasi selesai — ' + U.pct(res.p.h, 0) + ' / ' + U.pct(res.p.d, 0) + ' / ' + U.pct(res.p.a, 0), 'success', 'Simulator');
-  });
-};
-
-Views.simRender = function (r) {
-  return `
-    <div class="card" style="margin-bottom:16px">
-      <div class="card-title">${UI.icon('sim', 18)} Hasil — ${U.esc(r.label)}</div>
-      <div class="prob-bar">
-        <div class="seg h" style="flex:${r.p.h}">${U.pct(r.p.h, 0)}</div>
-        <div class="seg d" style="flex:${r.p.d}">${U.pct(r.p.d, 0)}</div>
-        <div class="seg a" style="flex:${r.p.a}">${U.pct(r.p.a, 0)}</div>
-      </div>
-      <div class="grid g3" style="margin-top:14px;gap:10px">
-        <div style="text-align:center;padding:10px;border-radius:10px;background:rgba(140,155,190,.07)">
-          <span class="tiny muted">RATA-RATA GOL</span><div style="font-weight:800;font-size:20px">${r.avgGoals}</div></div>
-        <div style="text-align:center;padding:10px;border-radius:10px;background:rgba(140,155,190,.07)">
-          <span class="tiny muted">BTTS</span><div style="font-weight:800;font-size:20px">${U.pct(r.btts, 0)}</div></div>
-        <div style="text-align:center;padding:10px;border-radius:10px;background:rgba(140,155,190,.07)">
-          <span class="tiny muted">OVER 2.5</span><div style="font-weight:800;font-size:20px">${U.pct(r.over25, 0)}</div></div>
-      </div>
-      <p class="tiny muted" style="margin-top:10px">xG efektif setelah skenario: ${r.lh.toFixed(2)} vs ${r.la.toFixed(2)} • ${r.iterations.toLocaleString('id-ID')} iterasi</p>
-    </div>
-    <div class="card" style="margin-bottom:16px">
-      <div class="card-title">${UI.icon('chart', 18)} Peta Panas Skor (5×5)</div>
-      <div class="chart-box">${Charts.heatGrid({ heat: r.heat })}</div>
-    </div>
-    <div class="card">
-      <div class="card-title">${UI.icon('fire', 18)} Skor Teratas</div>
-      ${Charts.hbars(r.top.slice(0, 6).map((t, i) => ({ label: t.s, value: +(t.p * 100).toFixed(1), color: i === 0 ? 'var(--accent)' : 'var(--accent2)' })), { suffix: '%' })}
-    </div>`;
-};
 
 /* ================================================================
    TERSIMPAN (BOOKMARK)
@@ -6659,7 +6585,7 @@ Views.settings = function () {
           <div class="card-title">${UI.icon('shield', 18)} Tentang & Batas Tanggung Jawab</div>
           <p class="tiny muted" style="line-height:1.75">
             <b>FootIQ AI</b> v${FOOTIQ_CONFIG.version} • build ${FOOTIQ_CONFIG.buildDate} • zona waktu WITA (UTC+8).<br>
-            Engine Poisson 18 pasar, kalibrasi konsensus 87+ sportsbook, Confidence Index, dan pelacak akurasi.<br><br>
+            Engine Poisson 18 pasar, kalibrasi konsensus 87+ sportsbook, Confidence Index, dan kalibrasi akurasi otomatis.<br><br>
             Aplikasi ini bersifat <b>edukatif dan analitis</b>. Tidak ada prediksi yang dijamin. Taruhan sepak bola mengandung risiko finansial — gunakan manajemen bankroll, jangan bertaruh lebih dari yang siap Anda rugikan, dan pastikan Anda memenuhi syarat usia legal di yurisdiksi Anda (18+). Bantuan: layanan bantuan masalah judi di daerah Anda.
           </p>
         </div>
@@ -6735,8 +6661,6 @@ Views.settings = function () {
   R('/value', () => Views.value(), { title: 'Value Bets' });
   R('/prediksi', () => Views.prediksi(), { title: 'Prediksi AI' });
   R('/parlay', () => Views.parlay(), { title: 'Mix Parlay AI' });
-  R('/simulator', () => Views.simulator(), { title: 'Simulator' });
-  R('/accuracy', () => Views.accuracy(), { title: 'Akurasi AI' });
   R('/leagues', () => Views.leagues(), { title: 'Pusat Liga' });
   R('/chat', () => Views.chat(), { title: 'Chat AI' });
   R('/bookmarks', () => Views.bookmarks(), { title: 'Tersimpan' });
