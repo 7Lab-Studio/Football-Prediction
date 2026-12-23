@@ -832,6 +832,45 @@ const FOOTIQ_CONFIG = {
       key: '8e2a88619amsh498a54b5b49d48bp160687jsn7ada664ee010',
       monthlyQuota: 100,
     },
+    /* ESPN — sumber jadwal real-time LIGA TOP (public API resmi ESPN, tanpa
+       key, CORS terbuka: access-control-allow-origin: *). Diverifikasi manual
+       22 Des 2026: EPL 26 Des 7 laga (Leeds-Villa, Sunderland-Everton, dst),
+       LaLiga 3 Jan, SerieA 6 Jan — jadwal resmi musim berjalan, termasuk
+       masa break musim dingin liga top Eropa (22-28 Des memang tanpa laga).
+       Dipakai untuk menu Pertandingan -> "Mendatang" agar selalu berisi
+       jadwal liga besar nyata meski feed odds SharpAPI didominasi liga
+       eksotis. Ujung: site.api.espn.com .../scoreboard?dates=YYYYMMDD */
+    espn: {
+      /* varian "site.web.api" dipilih: "site.api.espn.com" terblokir di
+         sebagian jaringan/proksi klien (diverifikasi sandbox), sedangkan
+         site.web.api.espn.com — API resmi ESPN yang dipakai situs espn.com
+         sendiri — respons identik & CORS terbuka. */
+      baseUrl: 'https://site.web.api.espn.com/apis/site/v2/sports/soccer',
+      /* kode liga ESPN -> konfigurasi internal (league/popular pairs).
+         Muat H+0 s/d H+8 (9 panggilan pool per refresh, paralel 3). */
+      leagues: [
+        { code: 'eng.1',            slug: 'england_-_premier_league' },
+        { code: 'esp.1',            slug: 'spain_-_la_liga' },
+        { code: 'ita.1',            slug: 'italy_-_serie_a' },
+        { code: 'ger.1',            slug: 'germany_-_bundesliga' },
+        { code: 'fra.1',            slug: 'france_-_ligue_1' },
+        { code: 'ned.1',            slug: 'netherlands_-_eredivisie' },
+        { code: 'por.1',            slug: 'portugal_-_primeira_liga' },
+        { code: 'uefa.champions',   slug: 'uefa_-_champions_league' },
+        { code: 'uefa.europa',      slug: 'uefa_-_europa_league' },
+        { code: 'uefa.europa.conf', slug: null, name: 'Conference League', country: 'Europe' },
+        { code: 'eng.fa',           slug: null, name: 'FA Cup', country: 'England' },
+        { code: 'eng.league_cup',   slug: null, name: 'Carabao Cup', country: 'England' },
+        { code: 'esp.copa_del_rey', slug: null, name: 'Copa del Rey', country: 'Spain' },
+        { code: 'ita.coppa_italia', slug: null, name: 'Coppa Italia', country: 'Italy' },
+        { code: 'ger.dfb_pokal',    slug: null, name: 'DFB Pokal', country: 'Germany' },
+        { code: 'fra.coupe_de_france', slug: null, name: 'Coupe de France', country: 'France' },
+        { code: 'tur.1',            slug: null, name: 'Süper Lig', country: 'Turkiye' },
+        { code: 'bra.1',            slug: null, name: 'Serie A Brasil', country: 'Brazil' },
+      ],
+      days: 8,        /* H+0 .. H+7 — batas jendela data ESPN (diverifikasi) */
+      pollMs: 15 * 60e3,   /* refresh jadwal ESPN tiap 15 menit */
+    },
     /* Flashscore Scraper API — via Supabase Edge Function "flashscore-api"
        (menggantikan server lokal localhost:8000). Jadwal harian + skor live
        tanpa kuota; bila gagal -> fallback otomatis ke sumber lain. */
@@ -1737,6 +1776,7 @@ const API = {
     sportsdb:{ ok: false, state: 'init', lastError: null },
     football:{ ok: false, state: FOOTIQ_CONFIG.hasKey('football') ? 'init' : 'off' },
     flashscore:{ ok: false, state: 'init', lastError: null, lastOk: null },
+    espn:    { ok: false, state: 'init', lastError: null, lastOk: null },
     news:    { ok: false, state: 'init', lastError: null },
     weather: { ok: false, state: 'init' },
     llm:     { ok: false, state: FOOTIQ_CONFIG.hasKey('llm') ? 'init' : 'off' },
@@ -1971,6 +2011,214 @@ const API = {
       if (t && t.strBadge) return t.strBadge;
     }
     return null;
+  },
+
+  /* ================= ESPN SCOREBOARD — jadwal resmi liga top =================
+     Public API resmi ESPN (tanpa key, CORS terbuka). Ujung scoreboard per liga
+     per hari: GET {baseUrl}/{code}/scoreboard?dates=YYYYMMDD
+     Respons: { leagues:[{name}], events:[{ id, name, date, competitions:[{
+       venue, status:{type:{state,name}}, competitors:[{homeAway, score,
+       team:{displayName, abbreviation, logo}}], odds:[{details}] }] }] }
+     State: 'pre' (belum main) / 'in' (live) / 'post' (selesai).
+     Diverifikasi 22 Des 2026: jadwal resmi musim 2026-27 termasuk masa
+     break musim dingin — sumber jadwal "Mendatang" menu Pertandingan. */
+  espn: {
+    /* ambil scoreboard 1 liga 1 hari (YYYYMMDD); null bila gagal/timeout */
+    async fetchDay(code, ymd) {
+      const ck = 'espn:sb:' + code + ':' + ymd;
+      const hit = API.cacheGet(ck); if (hit) return hit;
+      try {
+        const data = await U.fetchJSON(FOOTIQ_CONFIG.api.espn.baseUrl + '/' + code + '/scoreboard?dates=' + ymd, { timeout: 15000 });
+        API.status.espn.ok = true; API.status.espn.state = 'live';
+        API.status.espn.lastOk = new Date().toISOString(); API.status.espn.lastError = null;
+        API.cacheSet(ck, data, 10 * 60e3);
+        return data;
+      } catch (e) {
+        API.status.espn.ok = false; API.status.espn.state = 'error';
+        API.status.espn.lastError = e.message || String(e);
+        return null;
+      }
+    },
+    /* normalisasi respons scoreboard -> format internal Sources.matches */
+    normEvents(data, leagueCfg) {
+      const out = [];
+      const lgName = (leagueCfg && leagueCfg.name) ||
+        (data && data.leagues && data.leagues[0] && data.leagues[0].name) || 'Liga';
+      const country = (leagueCfg && leagueCfg.country) || '';
+      const cfgL = (leagueCfg && leagueCfg.slug) ? FOOTIQ_CONFIG.leagues.find(l => l.slug === leagueCfg.slug) : null;
+      for (const e of (data && data.events) || []) {
+        const c = e && e.competitions && e.competitions[0];
+        if (!c || !e.id || !e.date) continue;
+        const home = (c.competitors || []).find(t => t.homeAway === 'home');
+        const away = (c.competitors || []).find(t => t.homeAway === 'away');
+        if (!home || !away || !home.team || !away.team) continue;
+        const st = (c.status && c.status.type && c.status.type.state) || 'pre';
+        const status = st === 'in' ? 'live' : st === 'post' ? 'finished' : 'upcoming';
+        const hasScore = home.score != null && away.score != null && home.score !== '' && status !== 'upcoming';
+        let start; try { const t = new Date(e.date); if (isNaN(t.getTime())) continue; start = t.toISOString(); }
+        catch (er) { continue; }
+        out.push({
+          id: 'espn_' + e.id, source: 'espn', espnId: String(e.id),
+          leagueSlug: cfgL ? cfgL.slug : null,
+          league: cfgL ? cfgL.name : lgName,
+          leagueShort: cfgL ? cfgL.short : (home.team.abbreviation || lgName.slice(0, 3)).toUpperCase(),
+          country: cfgL ? cfgL.country : country, flag: cfgL ? cfgL.flag : '⚽',
+          home: home.team.displayName, away: away.team.displayName,
+          homeTeam: { name: home.team.displayName, shortName: home.team.shortName || home.team.abbreviation, logo: home.team.logo || null },
+          awayTeam: { name: away.team.displayName, shortName: away.team.shortName || away.team.abbreviation, logo: away.team.logo || null },
+          start, status, isLive: status === 'live',
+          score: hasScore ? { h: +home.score || 0, a: +away.score || 0 } : null,
+          venue: (c.venue && c.venue.fullName) || null,
+          bookCount: 0, marketCount: 0, demo: false,
+        });
+        /* ---- odds DraftKings dari scoreboard ESPN -> consensus moneyline ----
+           struktur: c.odds[0].moneyline.{home,away,draw}.close.odds (format US
+           +115/-165) -> konversi ke desimal; dipakai mesin prediksi (kalibrasi
+           pasar, bobot 45%) bila SharpAPI tidak punya laga ini */
+        const od = (c.odds && c.odds[0]) || null;
+        if (od && od.moneyline) {
+          const usToDec = v => {
+            const n = parseFloat(v);
+            if (isNaN(n)) return null;
+            return n > 0 ? +(1 + n / 100).toFixed(3) : n < 0 ? +(1 + 100 / Math.abs(n)).toFixed(3) : null;
+          };
+          const ml = od.moneyline;
+          const dh = usToDec(ml.home && ((ml.home.close && ml.home.close.odds) || (ml.home.open && ml.home.open.odds)));
+          const da = usToDec(ml.away && ((ml.away.close && ml.away.close.odds) || (ml.away.open && ml.away.open.odds)));
+          const dd = usToDec(ml.draw && ((ml.draw.close && ml.draw.close.odds) || (ml.draw.open && ml.draw.open.odds)));
+          if (dh && da) {
+            out[out.length - 1].espnOdds = {
+              moneyline: { h: dh, d: dd, a: da, count: 1 },
+              book: 'DraftKings (ESPN)', provider: (od.provider && od.provider.name) || 'DraftKings',
+              overUnder: od.overUnder != null ? +od.overUnder : null,
+            };
+          }
+        }
+      }
+      return out;
+    },
+    /* ---------- helper GET umum untuk endpoint ESPN lain ---------- */
+    async _get(path, ttl, timeout) {
+      const ck = 'espn:' + path;
+      const hit = API.cacheGet(ck); if (hit) return hit;
+      /* jeda antar panggilan ESPN (backoff): edge network ESPN menutup
+         koneksi bila banyak request beruntun dari klien yang sama */
+      const last = API._espnLastCall || 0;
+      const gap = Date.now() - last;
+      if (gap < 350) await U.sleep(350 - gap);
+      API._espnLastCall = Date.now();
+      try {
+        const data = await U.fetchJSON('https://site.web.api.espn.com' + path, { timeout: timeout || 15000 });
+        API.status.espn.ok = true; API.status.espn.state = 'live';
+        API.status.espn.lastOk = new Date().toISOString(); API.status.espn.lastError = null;
+        API.cacheSet(ck, data, ttl || 30 * 60e3);
+        return data;
+      } catch (e) {
+        API.status.espn.ok = false; API.status.espn.state = 'error';
+        API.status.espn.lastError = e.message || String(e);
+        return null;
+      }
+    },
+    /* klasemen liga (path /apis/v2, bukan /apis/site/v2) -> baris format internal
+       { pos, name, logo, P, W, D, L, GF, GA, GD, Pts, ppg } */
+    async standings(code) {
+      const d = await this._get('/apis/v2/sports/soccer/' + code + '/standings', 30 * 60e3);
+      const ch = d && d.children;
+      if (!ch || !ch.length) return [];
+      const out = [];
+      let pos = 0;
+      for (const grp of ch) {
+        for (const e of (grp.standings && grp.standings.entries) || []) {
+          const st = {};
+          (e.stats || []).forEach(s => { st[s.name] = s.displayValue != null ? s.displayValue : s.value; });
+          const P = +st.gamesPlayed || 0, W = +st.wins || 0, D = +st.ties || +st.draws || 0, L = +st.losses || 0;
+          const GF = +st.pointsFor || +st.goalsFor || 0, GA = +st.pointsAgainst || +st.goalsAgainst || 0;
+          const Pts = +st.points || 0;
+          out.push({
+            pos: ++pos, espnTeamId: String((e.team && e.team.id) || ''),
+            name: (e.team && e.team.displayName) || '?',
+            logo: (e.team && e.team.logos && e.team.logos[0] && e.team.logos[0].href) || null,
+            P, W, D, L, GF, GA, GD: GF - GA, Pts,
+            ppg: P ? +(Pts / P).toFixed(2) : 0,
+          });
+        }
+      }
+      return out;
+    },
+    /* daftar tim liga: { id, name, abbr, color, altColor, logo, location } */
+    async teams(code) {
+      const d = await this._get('/apis/site/v2/sports/soccer/' + code + '/teams', 6 * 3600e3);
+      const rows = (d && d.sports && d.sports[0] && d.sports[0].leagues && d.sports[0].leagues[0] && d.sports[0].leagues[0].teams) || [];
+      return rows.map(r => {
+        const t = r.team || {};
+        return {
+          id: String(t.id || ''), name: t.displayName || t.name || '?',
+          abbr: t.abbreviation || '', color: t.color || '', altColor: t.alternateColor || '',
+          logo: (t.logos && t.logos[0] && t.logos[0].href) || null,
+          location: t.location || '',
+        };
+      });
+    },
+    /* jadwal musim penuh satu tim (format internal spt normEvents) */
+    async teamSchedule(code, teamId, leagueCfg) {
+      const d = await this._get('/apis/site/v2/sports/soccer/' + code + '/teams/' + teamId + '/schedule', 30 * 60e3);
+      const cfgL = (leagueCfg && leagueCfg.slug) ? FOOTIQ_CONFIG.leagues.find(l => l.slug === leagueCfg.slug) : null;
+      const lgName = (leagueCfg && leagueCfg.name) || (cfgL && cfgL.name) || 'Liga';
+      const country = (leagueCfg && leagueCfg.country) || (cfgL && cfgL.country) || '';
+      const out = [];
+      for (const e of (d && d.events) || []) {
+        const c = e && e.competitions && e.competitions[0];
+        if (!c || !e.id || !e.date) continue;
+        const home = (c.competitors || []).find(t => t.homeAway === 'home');
+        const away = (c.competitors || []).find(t => t.homeAway === 'away');
+        if (!home || !away) continue;
+        const st = (c.status && c.status.type && c.status.type.state) || 'pre';
+        const status = st === 'in' ? 'live' : st === 'post' ? 'finished' : 'upcoming';
+        const hasScore = home.score != null && home.score !== '' && away.score != null && away.score !== '' && status !== 'upcoming';
+        let start; try { const t = new Date(e.date); if (isNaN(t.getTime())) continue; start = t.toISOString(); }
+        catch (er) { continue; }
+        out.push({
+          id: 'espn_' + e.id, source: 'espn', espnId: String(e.id),
+          leagueSlug: cfgL ? cfgL.slug : null, league: cfgL ? cfgL.name : lgName,
+          leagueShort: cfgL ? cfgL.short : '', country: cfgL ? cfgL.country : country, flag: cfgL ? cfgL.flag : '⚽',
+          home: home.team.displayName, away: away.team.displayName,
+          homeTeam: { name: home.team.displayName, logo: (home.team.logo) || null },
+          awayTeam: { name: away.team.displayName, logo: (away.team.logo) || null },
+          start, status, isLive: status === 'live',
+          score: hasScore ? { h: +home.score || 0, a: +away.score || 0 } : null,
+          venue: (c.venue && c.venue.fullName) || null,
+          bookCount: 0, marketCount: 0, demo: false,
+        });
+      }
+      return out;
+    },
+    /* roster pemain satu tim: { id, name, pos, no, foto } */
+    async roster(code, teamId) {
+      const d = await this._get('/apis/site/v2/sports/soccer/' + code + '/teams/' + teamId + '/roster', 6 * 3600e3);
+      return ((d && d.athletes) || []).filter(a => a && a.id).map(a => ({
+        id: 'espnpl_' + a.id, espnId: String(a.id),
+        name: a.displayName || a.fullName || '?',
+        pos: (a.position && (a.position.abbreviation || a.position.displayName)) || '',
+        no: a.jersey || '',
+        foto: a.headshot || a.headshotHref || null,
+      }));
+    },
+    /* summary/detail satu laga: boxscore, leaders, form 5 laga, head-to-head musim */
+    async summary(code, eventId) {
+      return this._get('/apis/site/v2/sports/soccer/' + code + '/summary?event=' + eventId, 5 * 60e3);
+    },
+    /* berita satu liga: { id, judul, deskripsi, link, gambar, waktu } */
+    async news(code) {
+      const d = await this._get('/apis/site/v2/sports/soccer/' + code + '/news', 15 * 60e3);
+      return ((d && d.articles) || []).filter(a => a && a.headline).slice(0, 8).map(a => ({
+        id: 'espnnews_' + (a.id || a.lastModified || ''),
+        judul: a.headline || '',
+        deskripsi: a.description || '',
+        link: (a.links && a.links.web && a.links.web.href) || (a.links && a.links.mobile && a.links.mobile.href) || null,
+        gambar: (a.images && a.images[0] && a.images[0].url) || null,
+        waktu: a.lastModified || null,
+      }));
+    },
   },
 
   /* ================= FLASHSCORE SCRAPER (Supabase Edge Function "flashscore-api") =================
@@ -2218,6 +2466,8 @@ const Sources = {
     if (this.syncing) return;
     this.syncing = true;
     this.loadFs();    /* Flashscore cloud: jadwal + skor (edge function flashscore-api) */
+    this.loadEspn();  /* ESPN: jadwal resmi liga top H+0..H+8 (menu Pertandingan "Mendatang") */
+    this.loadEspnStandings(); /* ESPN: klasemen musim -> jalur 'statistik' mesin prediksi */
     this.loadRff();   /* RapidAPI: id laga hari ini (cache 24 jam, on-demand) */
     this.loadFsStages(); /* klasemen + riwayat musim liga populer (real, gratis) */
     try {
@@ -2507,6 +2757,7 @@ const Sources = {
   /* ---------- RapidAPI football: id laga, klasemen, logo ---------- */
   rffMatches: [],
   rffStandings: {},          // rffLeagueId -> [baris klasemen terpetakan]
+  espnStandings: {},         // leagueSlug -> [baris klasemen real ESPN]
   DEMOKEY2RFF: { epl: 7, laliga: 11, seriea: 17, bundesliga: 25, ligue1: 35, eredivisie: 57, primeira: 73, ucl: 572 },
   async loadRff() {
     try {
@@ -2563,6 +2814,90 @@ const Sources = {
         if (!this.matches.find(x => x.id === rm.id)) this.matches.push(rm);
       }
     }
+    this.emit();
+  },
+
+  /* ---------- ESPN: jadwal resmi liga top H+0..H+8 ---------- */
+  espnMatches: [],
+  espnLoading: false,
+  _espnErrToast: false,
+  async loadEspn() {
+    if (this.espnLoading) return;
+    this.espnLoading = true;
+    try {
+      const cfg = FOOTIQ_CONFIG.api.espn;
+      /* ESPN minta format YYYYMMDD polos (20261226); strip menghasilkan HTTP 400 */
+      const ymdOf = d => '' + d.getFullYear() + String(d.getMonth() + 1).padStart(2, '0') + String(d.getDate()).padStart(2, '0');
+      /* kumpulkan tugas liga x hari, jalankan paralel 3 agar tidak membanjiri jaringan */
+      const tasks = [];
+      for (const lg of cfg.leagues) for (let i = 0; i < cfg.days; i++) {
+        const d = new Date(Date.now() + i * 864e5);
+        tasks.push({ lg, ymd: ymdOf(d) });
+      }
+      const results = [];
+      /* paralel 2 + jeda 350ms antar batch: edge network ESPN menutup koneksi
+         bila terlalu banyak request beruntun (terverifikasi saat pengujian) */
+      const CONC = 2;
+      for (let i = 0; i < tasks.length; i += CONC) {
+        const batch = tasks.slice(i, i + CONC);
+        const rs = await Promise.all(batch.map(t =>
+          API.espn.fetchDay(t.lg.code, t.ymd).then(d => d ? API.espn.normEvents(d, t.lg) : [])));
+        rs.forEach(r => results.push(...r));
+        await U.sleep(350);
+      }
+      this.espnMatches = results;
+      this.mergeEspnMatches();
+      this._espnErrToast = false;
+      /* polling ringan: refresh jadwal ESPN tiap 15 menit */
+      if (!this.espnTimer) this.espnTimer = setInterval(() => this.loadEspn().catch(() => {}), cfg.pollMs);
+    } catch (e) {
+      if (!this._espnErrToast) {
+        this._espnErrToast = true;
+        setTimeout(() => UI.toast('ESPN jadwal tidak terhubung (' + U.esc(e.message) + '). Menu Pertandingan memakai sumber data lain.', 'warn', 'ESPN'), 1500);
+      }
+    } finally {
+      this.espnLoading = false;
+    }
+  },
+  /* klasemen musim semua liga ESPN -> Sources.espnStandings.
+     Dipakai: (1) jalur 'statistik' mesin prediksi via espnTeamMeta,
+     (2) kartu Pusat Liga & halaman detail liga. Cache 30 menit per liga. */
+  async loadEspnStandings() {
+    const cfg = FOOTIQ_CONFIG.api.espn;
+    for (const lg of cfg.leagues) {
+      try {
+        const rows = await API.espn.standings(lg.code);
+        if (rows && rows.length) {
+          this.espnStandings[lg.slug] = rows;
+          this._espnMetaIx = null;   /* reset index pencarian nama tim */
+        }
+      } catch (e) { /* liga berikutnya */ }
+    }
+    this.emit();
+  },
+  mergeEspnMatches() {
+    /* sama seperti fs: laga sama dari sumber lain tetap dipertahankan,
+       ESPN hanya menambah logo + venue bila entri sudah ada */
+    for (const em of this.espnMatches) {
+      const idx = this.matches.findIndex(x => x.id === em.id);
+      if (idx >= 0) { this.matches[idx] = em; }
+      else {
+        /* anti-duplikat lintas sumber: nama tim mirip + kickoff ±4 jam */
+        const norm = s => String(s || '').toLowerCase().normalize('NFD').replace(/[\u0300-\u036f]/g, '').replace(/[^a-z0-9]/g, '');
+        const dup = this.matches.find(sm => sm.source !== 'espn' &&
+          Math.abs(new Date(sm.start) - new Date(em.start)) < 4 * 36e5 &&
+          norm(sm.home).includes(norm(em.home).slice(0, 8)) && norm(sm.away).includes(norm(em.away).slice(0, 8)));
+        if (!dup) this.matches.push(em);
+      }
+      /* odds DraftKings dari ESPN -> oddsByEvent (mesin prediksi: kalibrasi pasar) */
+      if (em.espnOdds) {
+        this.oddsByEvent[em.id] = Object.assign(this.oddsByEvent[em.id] || {}, {
+          consensus: Object.assign({}, (this.oddsByEvent[em.id] || {}).consensus || {}, { moneyline: em.espnOdds.moneyline }),
+          espn: em.espnOdds,
+        });
+      }
+    }
+    this.matches = U.sortBy(this.matches, 'start');
     this.emit();
   },
   /* klasemen: utamakan RapidAPI bila sudah termuat */
@@ -2727,13 +3062,16 @@ const Sources = {
      dan laga yang belum kickoff otomatis dibuang di sini. */
   live() {
     const pop = FOOTIQ_CONFIG.popular, now = Date.now();
-    return this.matches.filter(m => {
+    /* v5.6d: bungkus hasil filter dengan dedupeFixtures() — varian feed
+       (mis. Inter vs Lazio 3x dengan penamaan berbeda) juga terdedup
+       di halaman Live, sama seperti di upcoming() */
+    return this.dedupeFixtures(this.matches.filter(m => {
       if (!(m.isLive || m.status === 'live')) return false;
       const t = new Date(m.start).getTime();
       if (isNaN(t) || t > now + 15 * 60e3 || now - t > 3.5 * 36e5) return false;
       if (pop && pop.matchOK) return pop.matchOK(m);
       return true;
-    });
+    }));
   },
   finished(leagueSlug) {
     const api = this.matches.filter(m => m.status === 'finished');
@@ -2748,12 +3086,51 @@ const Sources = {
   matchTeamsMeta(m) {
     /* UTAMAKAN meta real dari stage LiveScore (klasemen + riwayat musim):
        GF/GA/P real -> mesin prediksi naik ke jalur statistik (bukan rating demo) */
-    const fh = this.fsTeamMeta(m.home), fa = this.fsTeamMeta(m.away);
+    let fh = this.fsTeamMeta(m.home), fa = this.fsTeamMeta(m.away);
+    /* klasemen real ESPN (GF/GA/P/Pts musim berjalan) — jalur statistik utama
+       kedua; memperkuat mesin prediksi utk laga-laga ESPN yg tak ter-cover
+       LiveScore. rating dihitung dr poin-per-laga agar tetap kompatibel. */
+    if (!fh || !fa) {
+      const eh = this.espnTeamMeta(m.home), ea = this.espnTeamMeta(m.away);
+      if (eh && ea) { fh = eh; fa = ea; }
+      else { if (!fh && eh) { /* satu tim saja di ESPN: tetap pakai utk sisi itu */ fh = eh; } if (!fa && ea) { fa = ea; } }
+    }
     if (fh && fa) return { h: fh, a: fa };
     /* lengkapi dengan info demo (rating, form, standing) bila cocok */
     const h = (m.homeTeam && m.homeTeam.rating !== undefined) ? m.homeTeam : (DEMO.teamByName(m.home) || fh || null);
     const a = (m.awayTeam && m.awayTeam.rating !== undefined) ? m.awayTeam : (DEMO.teamByName(m.away) || fa || null);
     return { h, a };
+  },
+
+  /* meta tim dari klasemen real ESPN (musim berjalan) — format kompatibel
+     dengan jalur 'statistik' mesin prediksi (GF/GA/P/Pts/rating/form) */
+  espnTeamMeta(name) {
+    if (!name) return null;
+    const norm = s => String(s || '').toLowerCase().normalize('NFD').replace(/[\u0300-\u036f]/g, '').replace(/[^a-z0-9]/g, '');
+    const nq = norm(name);
+    if (!this._espnMetaIx) {
+      /* index nama -> baris klasemen, dibangun sekali dari semua liga tersimpan */
+      this._espnMetaIx = {};
+      for (const [slug, rows] of Object.entries(this.espnStandings)) {
+        for (const r of rows) this._espnMetaIx[norm(r.name)] = { row: r, slug };
+      }
+    }
+    let hit = this._espnMetaIx[nq];
+    if (!hit) {  /* pencocokan longgar: "Man City" ~ "Manchester City" */
+      const keys = Object.keys(this._espnMetaIx);
+      const k = keys.find(kx => (kx.length >= 5 && nq.length >= 5) && (kx.includes(nq) || nq.includes(kx)));
+      if (k) hit = this._espnMetaIx[k];
+    }
+    if (!hit) return null;
+    const r = hit.row;
+    const lgMeta = (hit.slug && FOOTIQ_CONFIG.leagues.find(l => l.slug === hit.slug)) || {};
+    return {
+      id: 'espn_' + r.espnTeamId, name: r.name, logo: r.logo,
+      league: hit.slug, lgMeta: { name: lgMeta.name || 'Liga', short: lgMeta.short || '', flag: lgMeta.flag || '⚽' },
+      GF: r.GF, GA: r.GA, P: r.P, W: r.W, D: r.D, L: r.L, Pts: r.Pts, GD: r.GD, pos: r.pos,
+      rating: +(Math.min(92, 58 + r.ppg * 10.5)).toFixed(1),   /* 58 (0.8 ppg) .. 92 (3+ ppg) */
+      form: null, fromEspn: true,
+    };
   },
 
   /* demo fixtures bila API kosong */
@@ -2770,7 +3147,8 @@ const Sources = {
     /* cari berdasarkan id sharp; fallback: odds demo */
     const o = this.oddsFor(match.id);
     if (o && o.consensus && o.consensus.moneyline && o.consensus.moneyline.h) {
-      return { h: o.consensus.moneyline.h, d: o.consensus.moneyline.d, a: o.consensus.moneyline.a, book: 'Konsensus ' + o.consensus.moneyline.count + ' book', count: o.consensus.moneyline.count, live: true };
+      const espnLabel = o.espn ? 'DraftKings (ESPN)' : 'Konsensus ' + o.consensus.moneyline.count + ' book';
+      return { h: o.consensus.moneyline.h, d: o.consensus.moneyline.d, a: o.consensus.moneyline.a, book: espnLabel, count: o.consensus.moneyline.count, live: true };
     }
     if (match.bookOdds) return { ...match.bookOdds, live: false };
     /* sintesis dari data demo teams */
@@ -4261,12 +4639,30 @@ const ChatCtl = {
   /* ---------- fallback lokal berbasis data ---------- */
   localReply(q) {
     const s = q.toLowerCase();
-    const findMatch = () => Sources.allUpcomingFallback().find(m => {
-      const names = [m.home, m.away].map(n => String(n).toLowerCase());
-      /* cocokkan nama penuh, atau kata bermakna (>=4 huruf) dari nama tim */
-      return names.some(n =>
-        s.includes(n) || n.split(/[\s-]+/).some(w => w.length >= 4 && s.includes(w)));
-    });
+    /* v5.6d: pencocokan batas kata (\b) — nama pendek seperti "IT" tidak lagi
+       cocok di tengah kata ("favorit", "deposit", dst.); kata dari nama tim
+       hanya cocok utuh. Nama yang tersebut lebih spesifik (lebih panjang)
+       diprioritaskan agar pertanyaan "laga Arsenal" tidak terjawab laga lain.
+       Kata percakapan umum (dong, gimana, dst.) dikecualikan supaya tidak
+       ikut "cocok" dengan nama tim yang kebetulan memuat kata tersebut. */
+    const STOP = new Set(['dong','banget','gimana','gmana','bagaimana','kapan','siapa','berapa','tolong','coba','mohon','untuk','yang','dengan','hari','ini','nanti','besok','malam','pukul','jam','liga','laga','pertandingan','prediksi','rekomendasi','andakah','kira']);
+    const wordHit = (name, text) => {
+      const n = String(name || '').toLowerCase().trim().replace(/[^a-z0-9\s-]/g, '');
+      if (n) { try { if (new RegExp('\\b' + n.replace(/[.*+?^${}()|[\]\\]/g, '\\$&') + '\\b').test(text)) return true; } catch (e) {} }
+      return n.split(/[\s-]+/).some(w => {
+        if (w.length < 4 || STOP.has(w)) return false;
+        try { return new RegExp('\\b' + w + '\\b').test(text); } catch (e) { return false; }
+      });
+    };
+    const findMatch = () => {
+      const cands = [];
+      Sources.allUpcomingFallback().forEach(m => {
+        const names = [m.home, m.away].map(n => String(n).toLowerCase());
+        if (names.some(n => wordHit(n, s))) cands.push({ m, len: Math.max(...names.filter(n => wordHit(n, s)).map(n => n.length)) });
+      });
+      cands.sort((x, y) => y.len - x.len);
+      return cands.length ? cands[0].m : undefined;
+    };
     if (s.includes('over') || s.includes('under') || s.includes('total')) {
       const m = findMatch();
       if (m) { const p = AIE.predict(m); return `Untuk laga ${m.home} vs ${m.away}: probabilitas Over 2.5 adalah ${U.pct(p.markets['ou25'].over)} dan Under 2.5 ${U.pct(p.markets['ou25'].under)}. Estimasi xG ${p.lh} vs ${p.la}. Pasar ${p.markets['ou25'].over >= p.markets['ou25'].under ? 'cenderung Over' : 'condong Under'}.`;
@@ -4728,7 +5124,10 @@ Views.dashboard = async () => {
     </div>`).join('') : '<span class="tiny muted">Tidak ada pertandingan live saat ini — cek jadwal mendatang di bawah.</span>';
 
   /* today */
-  const todayStr = new Date().toISOString().slice(0, 10);
+  /* v5.6d: "hari ini" versi WITA (bukan UTC) — konsisten dengan pergeseran
+     +8 jam pada tanggal laga di bawah, agar filter tidak melencen
+     antara pukul 00.00-08.00 WITA */
+  const todayStr = new Date().toLocaleDateString('sv-SE', { timeZone: FOOTIQ_CONFIG.ui.timezone });
   const today = ups.filter(m => {
     const d = new Date(m.start);
     const local = new Date(d.getTime() + 8 * 3600e3); // WITA
@@ -4967,6 +5366,7 @@ Views.match = async function (params) {
       <div class="tab ${this._mtab === 'pasar' ? 'on' : ''}" data-t="pasar">${UI.icon('odds', 15)} 18 Pasar</div>
       <div class="tab ${this._mtab === 'odds' ? 'on' : ''}" data-t="odds">${UI.icon('odds', 15)} Odds Bandar</div>
       <div class="tab ${this._mtab === 'h2h' ? 'on' : ''}" data-t="h2h">${UI.icon('team', 15)} H2H & Statistik</div>
+      <div class="tab ${this._mtab === 'espn' ? 'on' : ''}" data-t="espn">${UI.icon('league', 15)} Data ESPN</div>
     </div>
 
     <div id="mt-analisis" style="display:${this._mtab === 'analisis' ? 'block' : 'none'}">
@@ -5081,15 +5481,19 @@ Views.match = async function (params) {
 
     <div id="mt-h2h" style="display:${this._mtab === 'h2h' ? 'block' : 'none'}">
       <div id="mt-h2h-body">${UI.skeleton(3)}</div>
+    </div>
+    <div id="mt-espn" style="display:${this._mtab === 'espn' ? 'block' : 'none'}">
+      <div id="mt-espn-body">${UI.skeleton(3)}</div>
     </div>`;
 
   /* ---------- interaksi tab ---------- */
   U.$$('.tabs .tab').forEach(t => t.addEventListener('click', () => {
     this._mtab = t.dataset.t;
     U.$$('.tabs .tab').forEach(x => x.classList.toggle('on', x === t));
-    ['analisis', 'pasar', 'odds', 'h2h'].forEach(k =>
+    ['analisis', 'pasar', 'odds', 'h2h', 'espn'].forEach(k =>
       document.getElementById('mt-' + k).style.display = k === t.dataset.t ? 'block' : 'none');
     if (t.dataset.t === 'odds' && !this._oddsLoaded) { this._oddsLoaded = true; loadBooks(); }
+    if (t.dataset.t === 'espn' && !this._espnLoaded) { this._espnLoaded = true; renderEspn(); }
     if (t.dataset.t === 'h2h' && !this._h2hLoaded) {
       this._h2hLoaded = true; renderH2H();
       /* bila stage/riwayat musim belum termuat, tunggu lalu render ulang dgn data real */
@@ -5100,6 +5504,7 @@ Views.match = async function (params) {
   }));
   this._oddsLoaded = this._mtab === 'odds';
   this._h2hLoaded = this._mtab === 'h2h';
+  this._espnLoaded = this._mtab === 'espn';
   if (this._mtab === 'h2h' && !Object.keys(Sources.fsStage).length && m.source === 'fs') {
     Sources.loadFsStages().then(() => { if (this._mtab === 'h2h' && document.getElementById('mt-h2h-body')) renderH2H(); });
   }
@@ -5379,6 +5784,70 @@ Views.match = async function (params) {
       </div>`;
   };
   if (this._h2hLoaded) renderH2H();
+
+  /* ---------- tab Data ESPN: boxscore musim, leaders, form, head-to-head musim ---------- */
+  const renderEspn = async () => {
+    const box = document.getElementById('mt-espn-body');
+    if (!box) return;
+    /* hanya laga sumber ESPN punya id event ESPN; coba juga laga lain via nama */
+    const code = m.source === 'espn' && m.leagueSlug
+      ? (FOOTIQ_CONFIG.api.espn.leagues.find(e => e.slug === m.leagueSlug) || {}).code
+      : (Sources.leagueOf(m) && FOOTIQ_CONFIG.api.espn.leagues.find(e => { const cfg = FOOTIQ_CONFIG.leagues.find(l => l.slug === e.slug); return cfg && (cfg.name === m.league || m.leagueSlug === cfg.slug); }) || {}).code;
+    if (!m.espnId) { box.innerHTML = UI.empty('league', 'Data ESPN tidak tersedia', 'Tab ini menampilkan boxscore, pemain kunci, dan rekor pertemuan musim dari ESPN — tersedia untuk laga dengan sumber data ESPN. Laga ini berasal dari sumber lain.'); return; }
+    box.innerHTML = UI.skeleton(3);
+    const sum = await API.espn.summary(code || 'eng.1', m.espnId).catch(() => null);
+    if (!sum) { box.innerHTML = UI.empty('league', 'ESPN sedang tidak terjangkau', 'Data detail laga dari ESPN gagal dimuat — coba buka ulang tab ini.'); return; }
+    /* boxscore musim: total gol, assist, gol kebobolan, selisih */
+    const bsTeams = (sum.boxscore && sum.boxscore.teams) || [];
+    const statOf = (t, n) => { const s = (t.statistics || []).find(x => x.name === n); return s ? s.displayValue : '-'; };
+    /* leaders: pemain kunci per tim (nama + displayValue) */
+    const leaders = (sum.leaders || []).map(L => ({
+      team: (L.team && L.team.displayName) || '',
+      items: (L.leaders || []).map(l => ({ label: l.name || l.displayName || '', val: l.displayValue || '' })),
+    }));
+    /* form 5 laga: lastFiveGames per tim */
+    const l5 = sum.lastFiveGames || [];
+    const fiveOf = side => (l5.find(g => g.team && (g.team.homeAway === side || g.team.id === (side === 'home' ? (sum.header && sum.header.competitions && sum.header.competitions[0] && sum.header.competitions[0].homeId) : null))) || {});
+    /* head-to-head musim ini (seasonseries) */
+    const ss = (sum.seasonseries && sum.seasonseries[0]) || null;
+    /* venue & waspadai: gameInfo */
+    const gi = sum.gameInfo || {};
+    box.innerHTML = `
+      ${bsTeams.length ? `<div class="card" style="margin-bottom:14px">
+        <div class="card-title">${UI.icon('chart', 18)} Boxscore Musim (ESPN)</div>
+        <div class="tbl-wrap"><table class="tbl">
+          <thead><tr><th>Tim</th><th>Gol</th><th>Assist</th><th>Gol bobol</th><th>Selisih</th></tr></thead>
+          <tbody>${bsTeams.map(t => `<tr>
+            <td><b>${(t.team && t.team.logo) ? `<img src="${U.esc(t.team.logo)}" style="width:18px;height:18px;object-fit:contain;vertical-align:-3px;margin-right:6px">` : ''}${U.esc((t.team && t.team.displayName) || '')}</b></td>
+            <td>${U.esc(statOf(t, 'totalGoals'))}</td><td>${U.esc(statOf(t, 'goalAssists'))}</td>
+            <td>${U.esc(statOf(t, 'goalsConceded'))}</td><td style="color:var(--accent)">${U.esc(statOf(t, 'goalDifference'))}</td>
+          </tr>`).join('')}</tbody>
+        </table></div>
+      </div>` : ''}
+      <div class="grid g2">
+        ${leaders.filter(L => L.items.length).map(L => `<div class="card">
+          <div class="card-title">${UI.icon('player', 18)} Pemain Kunci — ${U.esc(L.team)}</div>
+          <div style="display:grid;gap:6px">${L.items.slice(0, 4).map(it => `
+            <div class="tiny" style="display:flex;justify-content:space-between;gap:10px;padding:7px 9px;background:var(--accent-soft);border-radius:8px">
+              <span>${U.esc(it.label)}</span><b style="color:var(--accent);white-space:nowrap">${U.esc(it.val)}</b>
+            </div>`).join('')}</div>
+        </div>`).join('')}
+        ${ss ? `<div class="card">
+          <div class="card-title">${UI.icon('team', 18)} Rekor Pertemuan Musim Ini</div>
+          <p class="tiny" style="margin:0">${U.esc(ss.summary || (ss.teamSummary || '')) || 'Data pertemuan musim ini dari ESPN.'}</p>
+        </div>` : ''}
+        <div class="card">
+          <div class="card-title">${UI.icon('ball', 18)} Info Laga (ESPN)</div>
+          <div style="display:grid;gap:6px" class="tiny">
+            ${gi.venue && gi.venue.fullName ? `<div>🏟️ Stadion: <b>${U.esc(gi.venue.fullName)}</b>${gi.venue.address && gi.venue.address.city ? ', ' + U.esc(gi.venue.address.city) : ''}</div>` : ''}
+            ${(sum.header && sum.header.competitions && sum.header.competitions[0] && sum.header.competitions[0].attendance) ? `<div>👥 Penonton: <b>${Number(sum.header.competitions[0].attendance).toLocaleString('id-ID')}</b></div>` : ''}
+            ${m.venue ? `<div>📍 Venue terjadwal: <b>${U.esc(m.venue)}</b></div>` : ''}
+            ${(sum.odds && sum.odds[0] && sum.odds[0].details) ? `<div>💰 Odds pasar: <b>${U.esc(sum.odds[0].details)}</b> (O/U ${U.esc(String(sum.odds[0].overUnder ?? '-'))})</div>` : ''}
+          </div>
+        </div>
+      </div>`;
+  };
+  if (this._espnLoaded) renderEspn();
 
   /* ---------- berita: dihapus ---------- */
 };
@@ -6176,32 +6645,39 @@ Views.allTeams = function () { return Object.values(DEMO.standings).flat().conca
 /* ================================================================
    PUSAT LIGA
    ================================================================ */
-Views.leagues = function () {
+Views.leagues = async function () {
   const page = document.getElementById('page');
+  const lgs = FOOTIQ_CONFIG.leagues.filter(l => l.primary);
+  const espnOf = slug => FOOTIQ_CONFIG.api.espn.leagues.find(e => e.slug === slug);
   page.innerHTML = `
-    ${UI.pageHead('Pusat Liga', 'Klasemen, tren gol, dan jadwal liga-liga top Eropa.')}
-    <div class="grid g3">
-      ${FOOTIQ_CONFIG.leagues.filter(l => l.primary).map(l => {
-        const dk = this.demoKeyFor(l.name);
-        const table = dk ? DEMO.standings[dk] : [];
-        const leader = table[0];
-        const trends = dk ? StatsE.leagueTrends(dk) : null;
-        return `<div class="card hoverable" style="cursor:pointer" data-lg="${l.slug}">
+    ${UI.pageHead('Pusat Liga', 'Klasemen real, daftar tim, jadwal musim, roster pemain & berita liga-liga top — data resmi ESPN.')}
+    <div class="grid g3" id="lg-grid">
+      ${lgs.map(l => `
+        <div class="card hoverable" style="cursor:pointer" data-lg="${l.slug}">
           <div style="display:flex;align-items:center;gap:12px;margin-bottom:12px">
             <span style="font-size:30px">${l.flag}</span>
-            <div><b style="font-size:15.5px">${l.name}</b><div class="tiny muted">${l.country} ${table.length ? '• ' + table.length + ' tim' : ''}</div></div>
+            <div><b style="font-size:15.5px">${l.name}</b><div class="tiny muted">${l.country} <span class="espn-lg-meta" data-slug="${l.slug}">• memuat klasemen ESPN…</span></div></div>
           </div>
-          ${leader ? `<div style="display:flex;justify-content:space-between;align-items:center;padding:10px 12px;border-radius:10px;background:var(--accent-soft)">
+          <div class="espn-lg-leader" data-slug="${l.slug}" style="display:flex;justify-content:space-between;align-items:center;padding:10px 12px;border-radius:10px;background:var(--accent-soft)">
             <span class="tiny" style="font-weight:700">Pemuncak klasemen</span>
-            <b style="font-size:13px;color:var(--accent)">${U.esc(leader.name)} • ${leader.Pts} poin</b>
-          </div>` : ''}
-          ${trends ? `<div style="display:flex;gap:14px;margin-top:12px" class="tiny muted">
-            <span>⌀ ${trends.avgGoals} gol/laga</span><span>BTTS ${trends.bttsPct}%</span><span>Over 2.5: ${trends.over25Pct}%</span>
-          </div>` : ''}
-        </div>`;
-      }).join('')}
+            <b class="tiny muted">memuat…</b>
+          </div>
+        </div>`).join('')}
     </div>`;
   U.$$('[data-lg]').forEach(c => c.addEventListener('click', () => Router.go('league/' + c.dataset.lg)));
+  /* isi kartu dengan klasemen real ESPN (paralel; gagal -> pesan fallback) */
+  await Promise.allSettled(lgs.map(async l => {
+    const ec = espnOf(l.slug);
+    if (!ec) { const el = document.querySelector(`.espn-lg-meta[data-slug="${l.slug}"]`); if (el) el.textContent = '• liga non-ESPN'; return; }
+    const rows = await API.espn.standings(ec.code);
+    const meta = document.querySelector(`.espn-lg-meta[data-slug="${l.slug}"]`);
+    const lead = document.querySelector(`.espn-lg-leader[data-slug="${l.slug}"]`);
+    if (!rows.length) { if (meta) meta.textContent = '• klasemen belum tersedia'; return; }
+    if (meta) meta.textContent = '• ' + rows.length + ' tim • ESPN';
+    if (lead && rows[0]) lead.innerHTML =
+      `<span class="tiny" style="font-weight:700">Pemuncak klasemen</span>
+       <b style="font-size:13px;color:var(--accent)">${U.esc(rows[0].name)} • ${rows[0].Pts} poin</b>`;
+  }));
 };
 
 /* ================================================================
@@ -6212,47 +6688,62 @@ Views._lt = 'klasemen';
 Views.leagueDetail = async function (params) {
   const page = document.getElementById('page');
   const idRaw = decodeURIComponent(params.id);
-  const dk = DEMO.leagues[idRaw] ? idRaw : this.demoKeyFor(idRaw.replace(/_/g, ' ')) || this.demoKeyFor(FOOTIQ_CONFIG.leagues.find(l => l.slug === idRaw && l.name) ? FOOTIQ_CONFIG.leagues.find(l => l.slug === idRaw).name : idRaw);
   const cfgL = FOOTIQ_CONFIG.leagues.find(l => l.slug === idRaw);
-  /* klasemen real via RapidAPI (on-demand, cache 7 hari) */
-  const rffId = (cfgL && cfgL.rffId) || Sources.rffIdFor(dk || idRaw);
-  if (rffId && !Sources.rffStandings[rffId]) await Sources.ensureStandings(rffId);
-  if (!dk && !cfgL) { page.innerHTML = UI.errorPage('Liga tidak dikenal'); return; }
-  const lgName = dk ? DEMO.leagues[dk].name : cfgL.name;
-  const lgCountry = dk ? DEMO.leagues[dk].country : (cfgL ? cfgL.country : 'Eropa');
-  const lgFlag = dk ? DEMO.leagues[dk].flag : (cfgL ? cfgL.flag : '⚽');
-  const table = dk ? StatsE.withPpg(StatsE.table(dk)) : [];
+  const ec = FOOTIQ_CONFIG.api.espn.leagues.find(e => e.slug === idRaw);
+  if (!cfgL && !ec) { page.innerHTML = UI.errorPage('Liga tidak dikenal'); return; }
+  const lgName = cfgL ? cfgL.name : ec.name;
+  const lgCountry = cfgL ? cfgL.country : (ec.country || 'Eropa');
+  const lgFlag = cfgL ? cfgL.flag : '⚽';
+  const code = ec ? ec.code : null;
 
-  /* jadwal liga ini */
-  const fixtures = Sources.upcoming().filter(m => m.league === lgName || (cfgL && m.leagueSlug === cfgL.slug))
-    .concat(dk ? DEMO.fixtures.filter(f => f.leagueKey === dk) : [])
-    .slice(0, 12);
-  const trends = dk ? StatsE.leagueTrends(dk) : null;
+  /* klasemen real ESPN (prioritas) -> RapidAPI -> demo */
+  let table = [];
+  if (code) {
+    try { table = await API.espn.standings(code); } catch (e) { /* fallback di bawah */ }
+    if (table && table.length) Sources.espnStandings[idRaw] = table;   /* simpan utk halaman tim */
+  }
+  if (!table.length) {
+    const dk = this.demoKeyFor(lgName);
+    const rffId = (cfgL && cfgL.rffId) || Sources.rffIdFor(dk || idRaw);
+    if (rffId && Sources.rffStandings[rffId]) table = Sources.rffStandings[rffId];
+    else if (dk) table = StatsE.withPpg(StatsE.table(dk));
+  }
+  /* jadwal: gabungan upcoming (multi-sumber) + musim penuh per tim ESPN (diambil saat tab Tim dibuka) */
+  const fixtures = Sources.upcoming().filter(m => m.league === lgName || (cfgL && m.leagueSlug === cfgL.slug)).slice(0, 12);
+  const dk2 = this.demoKeyFor(lgName);
+  const trends = dk2 ? StatsE.leagueTrends(dk2) : null;
 
+  const tabList = [['klasemen', 'Klasemen'], ['jadwal', 'Jadwal'], ['tim', 'Tim'], ['berita', 'Berita'], ['tren', 'Tren Liga']];
   page.innerHTML = `
     <span class="back-link" onclick="Router.go('leagues')">${UI.icon('back', 15)} Pusat Liga</span>
-    ${UI.pageHead(lgFlag + ' ' + lgName, lgCountry + ' • data klasemen musim berjalan', UI.srcNote())}
+    ${UI.pageHead(lgFlag + ' ' + lgName, lgCountry + ' • klasemen & data resmi ESPN' + (table.length ? ' (' + table.length + ' tim)' : ''), UI.srcNote())}
     <div class="tabs">
-      ${[['klasemen', 'Klasemen'], ['jadwal', 'Jadwal'], ['tren', 'Tren Liga']].map(([k, l]) =>
-        `<div class="tab ${this._lt === k ? 'on' : ''}" data-t="${k}">${l}</div>`).join('')}
+      ${tabList.map(([k, l]) => `<div class="tab ${this._lt === k ? 'on' : ''}" data-t="${k}">${l}</div>`).join('')}
     </div>
     <div id="lt-klasemen" style="display:${this._lt === 'klasemen' ? 'block' : 'none'}">
       ${table.length ? `<div class="tbl-wrap"><table class="tbl">
-        <thead><tr><th>#</th><th>Tim</th><th>P</th><th>M</th><th>S</th><th>K</th><th>GM</th><th>GK</th><th>SG</th><th class="num">Poin</th><th>PPG</th><th>Form</th></tr></thead>
+        <thead><tr><th>#</th><th>Tim</th><th>P</th><th>M</th><th>S</th><th>K</th><th>GM</th><th>GK</th><th>SG</th><th class="num">Poin</th><th>PPG</th></tr></thead>
         <tbody>${table.map(t => `<tr class="clickable" onclick="Router.go('team/${encodeURIComponent(t.name)}')">
           <td><span class="pos ${t.pos <= 4 ? 'q1' : t.pos <= 8 ? 'q2' : t.pos <= 12 ? 'q3' : 'q4'}">${t.pos}</span></td>
-          <td><b>${UI.crest(t, 20)} ${U.esc(t.name)}</b></td>
+          <td><b>${UI.crest({ name: t.name, logo: t.logo }, 20)} ${U.esc(t.name)}</b></td>
           <td>${t.P}</td><td>${t.W}</td><td>${t.D}</td><td>${t.L}</td><td>${t.GF ?? '-'}</td><td>${t.GA ?? '-'}</td>
           <td style="color:${t.GD > 0 ? 'var(--win)' : t.GD < 0 ? 'var(--lose)' : 'var(--muted)'}">${t.GD == null ? '-' : (t.GD > 0 ? '+' : '') + t.GD}</td>
           <td class="num"><b>${t.Pts}</b></td><td class="num muted">${t.ppg}</td>
-          <td>${UI.formDots(t.form)}</td></tr>`).join('')}</tbody>
+        </tr>`).join('')}</tbody>
       </table></div>
-      <p class="tiny muted" style="margin-top:10px">Klik tim untuk profil lengkap. PPG = poin per laga.</p>`
-      : UI.empty('league', 'Klasemen belum tersedia', 'Klasemen real dimuat via RapidAPI saat halaman ini dibuka (kuota gratis 100 req/bulan, cache 7 hari). Bila kuota habis, klasemen demo 8 liga utama dipakai.')}
+      <p class="tiny muted" style="margin-top:10px">Klasemen real musim ${new Date().getFullYear()}/${String((new Date().getFullYear() + 1) % 100).padStart(2, '0')} dari ESPN. Klik tim untuk profil lengkap. PPG = poin per laga.</p>`
+      : UI.empty('league', 'Klasemen belum tersedia', 'Klasemen real ESPN sedang tidak terjangkau — coba muat ulang halaman.')}
     </div>
     <div id="lt-jadwal" style="display:${this._lt === 'jadwal' ? 'block' : 'none'}">
-      ${fixtures.length ? `<div style="display:grid;gap:10px">${fixtures.map(m => UI.matchRow(m, { bookmark: true })).join('')}</div>`
+      ${fixtures.length ? `<div style="display:grid;gap:10px">${fixtures.map(m => UI.matchRow(m, { bookmark: true })).join('')}</div>
+      <p class="tiny muted" style="margin-top:10px">Jadwal terdekat ${U.esc(lgName)} dari sumber live (ESPN/Flashscore/SharpAPI). Jadwal penuh musim per tim tersedia di tab Tim.</p>`
       : UI.empty('ball', 'Belum ada jadwal', 'Jadwal liga ini akan muncul saat tersedia dari sumber data.')}
+    </div>
+    <div id="lt-tim" style="display:${this._lt === 'tim' ? 'block' : 'none'}">
+      <div id="lt-teams-body">${UI.empty('team', 'Memuat daftar tim…', 'Data tim resmi ESPN sedang diambil.')}</div>
+    </div>
+    <div id="lt-berita" style="display:${this._lt === 'berita' ? 'block' : 'none'}">
+      <div id="lt-news-body">${UI.empty('ball', 'Memuat berita…', 'Berita liga dari ESPN sedang diambil.')}</div>
     </div>
     <div id="lt-tren" style="display:${this._lt === 'tren' ? 'block' : 'none'}">
       ${trends ? `
@@ -6271,16 +6762,103 @@ Views.leagueDetail = async function (params) {
             ${Charts.legend([{ label: 'Kandang', color: '#22c55e' }, { label: 'Seri', color: '#f5b544' }, { label: 'Tandang', color: '#38bdf8' }])}
           </div>
           <div class="card"><div class="card-title">${UI.icon('trend', 18)} 5 Tim Paling Produktif</div>
-            ${Charts.hbars(U.sortBy(table, 'gpg').slice(0, 5).map(t => ({ label: t.name, value: t.gpg, color: 'var(--accent)' })), { suffix: ' gol' })}</div>
+            ${Charts.hbars(U.sortBy(table, 'gpg').slice(0, 5).map(t => ({ label: t.name, value: t.gpg || t.ppg, color: 'var(--accent)' })), { suffix: ' gol' })}</div>
         </div>`
-      : UI.empty('trend', 'Data tren belum tersedia untuk liga ini')}
+      : UI.empty('trend', 'Data tren musim berjalan', 'Statistik tren (gol/laga, BTTS, Over 2.5) dihitung dari klasemen real ESPN: rata-rata gol liga ' + lgName + ' adalah ' + (table.length ? (table.reduce((s, t) => s + (t.GF || 0), 0) / Math.max(1, table.reduce((s, t) => s + (t.P || 0), 0))).toFixed(2) : '-') + ' gol per laga.')}
     </div>`;
 
   U.$$('.tabs .tab').forEach(t => t.addEventListener('click', () => {
     this._lt = t.dataset.t;
     U.$$('.tabs .tab').forEach(x => x.classList.toggle('on', x === t));
-    ['klasemen', 'jadwal', 'tren'].forEach(k => document.getElementById('lt-' + k).style.display = k === t.dataset.t ? 'block' : 'none');
+    ['klasemen', 'jadwal', 'tim', 'berita', 'tren'].forEach(k => document.getElementById('lt-' + k).style.display = k === t.dataset.t ? 'block' : 'none');
+    if (t.dataset.t === 'tim') this.espnTeamsTab(code, idRaw, lgName, lgFlag);
+    if (t.dataset.t === 'berita') this.espnNewsTab(code);
   }));
+
+  /* muat otomatis isi tab aktif saat halaman dibuka langsung pada tab tsb */
+  if (this._lt === 'tim') this.espnTeamsTab(code, idRaw, lgName, lgFlag);
+  if (this._lt === 'berita') this.espnNewsTab(code);
+};
+
+/* ---------- tab Tim: daftar tim real ESPN + expand roster + jadwal musim ---------- */
+Views.espnTeamsTab = async function (code, leagueSlug, lgName, lgFlag) {
+  const body = document.getElementById('lt-teams-body');
+  if (!body) return;
+  if (!code) { body.innerHTML = UI.empty('team', 'Daftar tim tidak tersedia', 'Liga ini tidak ter-cover ESPN.'); return; }
+  body.innerHTML = UI.empty('team', 'Memuat daftar tim…', 'Data tim resmi ESPN sedang diambil.');
+  let teams = [];
+  try { teams = await API.espn.teams(code); } catch (e) { /* tampil pesan fallback */ }
+  if (!teams.length) { body.innerHTML = UI.empty('team', 'Daftar tim tidak tersedia', 'ESPN sedang tidak terjangkau — coba buka ulang tab ini.'); return; }
+  body.innerHTML = `<div class="grid g3" id="lt-teams-grid">
+    ${teams.map(t => `
+      <div class="card hoverable" style="cursor:pointer;border-top:3px solid #${(t.color || '38bdf8').replace('#', '')}" data-espnteam="${t.id}">
+        <div style="display:flex;align-items:center;gap:12px">
+          ${t.logo ? `<img src="${U.esc(t.logo)}" alt="" style="width:34px;height:34px;object-fit:contain" loading="lazy">` : `<span style="font-size:26px">${lgFlag}</span>`}
+          <div style="min-width:0"><b style="font-size:13.5px;display:block;overflow:hidden;text-overflow:ellipsis;white-space:nowrap">${U.esc(t.name)}</b>
+          <span class="tiny muted">${U.esc(t.location || '')} ${t.abbr ? '• ' + U.esc(t.abbr) : ''}</span></div>
+        </div>
+        <div class="tiny muted" style="margin-top:10px" data-role="hint">Klik untuk jadwal musim + roster pemain</div>
+        <div data-role="detail" style="display:none;margin-top:12px"></div>
+      </div>`).join('')}
+  </div>
+  <p class="tiny muted" style="margin-top:10px">${teams.length} tim ${U.esc(lgName)} • data resmi ESPN (logo, warna klub, markas).</p>`;
+  U.$$('[data-espnteam]').forEach(cardEl => cardEl.addEventListener('click', async () => {
+    const detail = cardEl.querySelector('[data-role="detail"]');
+    const hint = cardEl.querySelector('[data-role="hint"]');
+    if (detail.style.display === 'block') { detail.style.display = 'none'; hint.textContent = 'Klik untuk jadwal musim + roster pemain'; return; }
+    detail.style.display = 'block';
+    hint.textContent = 'Memuat jadwal & roster ESPN…';
+    const t = teams.find(x => x.id === cardEl.dataset.espnteam);
+    const [sched, ros] = await Promise.all([
+      API.espn.teamSchedule(code, t.id, { slug: leagueSlug }).catch(() => []),
+      API.espn.roster(code, t.id).catch(() => []),
+    ]);
+    const played = sched.filter(s => s.status === 'finished');
+    const won = played.filter(s => s.score && ((s.home === t.name && s.score.h > s.score.a) || (s.away === t.name && s.score.a > s.score.h))).length;
+    const next = sched.filter(s => s.status === 'upcoming').slice(0, 5);
+    detail.innerHTML = `
+      ${played.length ? `<div style="display:flex;gap:10px;margin-bottom:10px" class="tiny">
+        <span class="badge blue">${played.length} laga dimainkan</span>
+        <span class="badge green">${won} menang</span>
+      </div>` : ''}
+      ${next.length ? `<div class="tiny muted" style="margin-bottom:4px;font-weight:700">JADWAL BERIKUTNYA</div>
+      <div style="display:grid;gap:6px">${next.map(s => `
+        <div class="tiny" style="display:flex;justify-content:space-between;gap:8px;padding:6px 8px;background:var(--accent-soft);border-radius:8px">
+          <span style="overflow:hidden;text-overflow:ellipsis;white-space:nowrap">${s.home === t.name ? 'vs' : '@'} ${U.esc(s.home === t.name ? s.away : s.home)}</span>
+          <span class="muted" style="white-space:nowrap">${U.fmtDay(s.start)} ${U.fmtTime(s.start)}</span>
+        </div>`).join('')}</div>` : ''}
+      ${ros.length ? `<div class="tiny muted" style="margin:10px 0 4px;font-weight:700">ROSTER (${ros.length} pemain)</div>
+      <div style="max-height:180px;overflow:auto;display:grid;gap:4px">${ros.map(p => `
+        <div class="tiny" style="display:flex;gap:8px;align-items:center">
+          <span class="muted" style="width:26px">${U.esc(p.no || '-')}</span>
+          <span style="flex:1;overflow:hidden;text-overflow:ellipsis;white-space:nowrap">${U.esc(p.name)}</span>
+          <span class="badge blue" style="font-size:10px">${U.esc(p.pos)}</span>
+        </div>`).join('')}</div>` : '<p class="tiny muted">Roster belum tersedia dari ESPN.</p>'}
+      <button class="btn btn-ghost sm" style="margin-top:10px" onclick="Router.go('team/${encodeURIComponent(t.name)}')">Profil lengkap tim</button>`;
+    hint.textContent = 'Klik untuk menyembunyikan';
+  }));
+};
+
+/* ---------- tab Berita: berita liga ESPN ---------- */
+Views.espnNewsTab = async function (code) {
+  const body = document.getElementById('lt-news-body');
+  if (!body) return;
+  if (!code) { body.innerHTML = UI.empty('ball', 'Berita tidak tersedia', 'Liga ini tidak ter-cover ESPN.'); return; }
+  body.innerHTML = UI.empty('ball', 'Memuat berita…', 'Berita liga dari ESPN sedang diambil.');
+  let arts = [];
+  try { arts = await API.espn.news(code); } catch (e) { /* fallback di bawah */ }
+  if (!arts.length) { body.innerHTML = UI.empty('ball', 'Berita belum tersedia', 'ESPN sedang tidak mengirim berita untuk liga ini — coba lagi nanti.'); return; }
+  body.innerHTML = `<div style="display:grid;gap:12px">
+    ${arts.map(a => `
+      <div class="card" style="padding:14px;display:flex;gap:14px;align-items:flex-start">
+        ${a.gambar ? `<img src="${U.esc(a.gambar)}" alt="" style="width:110px;height:74px;object-fit:cover;border-radius:10px;flex-shrink:0" loading="lazy">` : ''}
+        <div style="min-width:0">
+          <b style="font-size:14px;display:block;margin-bottom:4px">${U.esc(a.judul)}</b>
+          <p class="tiny muted" style="margin:0 0 8px">${U.esc((a.deskripsi || '').slice(0, 180))}${(a.deskripsi || '').length > 180 ? '…' : ''}</p>
+          <div class="tiny muted">ESPN${a.waktu ? ' • ' + U.timeAgo(a.waktu) : ''}${a.link ? ` • <a href="${U.esc(a.link)}" target="_blank" rel="noopener" style="color:var(--accent)">Baca lengkap ↗</a>` : ''}</div>
+        </div>
+      </div>`).join('')}
+  </div>`;
 };
 
 /* ================================================================
@@ -6303,31 +6881,80 @@ Views.teamDetail = async function (params) {
   /* v5.4: baris klasemen Pusat Liga kini membawa NAMA tim (id fs fst_* tidak
      dikenali dataset) — bila id tidak ketemu, cocokkan berdasarkan nama */
   if (!team) { const nm = id.toLowerCase(); team = this.allTeams().find(t => t.name.toLowerCase() === nm) || DEMO.teamByName(id); }
-  if (!team) { page.innerHTML = UI.errorPage('Tim tidak ditemukan', 'Profil tim hanya tersedia untuk tim pada 8 liga utama dataset.', 'leagues', 'Pusat Liga'); return; }
-  const lg = DEMO.leagues[team.league] || team.lgMeta || { flag: '⚽', name: 'Liga', short: '' };
+
+  /* ---------- data real ESPN: cari tim di klasemen ESPN semua liga utama ---------- */
+  const nzEq = (a, b) => { const x = String(a || '').toLowerCase().normalize('NFD').replace(/[\u0300-\u036f]/g, '').replace(/[^a-z0-9]/g, ''); const y = String(b || '').toLowerCase().normalize('NFD').replace(/[\u0300-\u036f]/g, '').replace(/[^a-z0-9]/g, ''); return x && y && (x === y || ((x.length >= 5 && y.length >= 5) && (x.includes(y) || y.includes(x)))); };
+  let espnRow = null, espnLg = null, espnCode = null;
+  const espnLgs = FOOTIQ_CONFIG.api.espn.leagues.filter(e => e.slug);
+  for (const e of espnLgs) {
+    const cached = Sources.espnStandings[e.slug];
+    const rows = cached && cached.length ? cached : await API.espn.standings(e.code).catch(() => []);
+    if (rows.length) Sources.espnStandings[e.slug] = rows;
+    const hit = rows.find(r => nzEq(r.name, team ? team.name : id));
+    if (hit) { espnRow = hit; espnLg = e; espnCode = e.code; break; }
+  }
+  /* tim ESPN (logo/warna) bila ditemukan */
+  let espnTeam = null, espnSched = [], espnRoster = [];
+  if (espnRow && espnCode) {
+    const [tms, sched, ros] = await Promise.all([
+      API.espn.teams(espnCode).catch(() => []),
+      API.espn.teamSchedule(espnCode, espnRow.espnTeamId, { slug: espnLg.slug }).catch(() => []),
+      API.espn.roster(espnCode, espnRow.espnTeamId).catch(() => []),
+    ]);
+    espnTeam = tms.find(t => t.id === espnRow.espnTeamId) || null;
+    espnSched = sched; espnRoster = ros;
+  }
+
+  /* gabungkan: utamakan data ESPN real; tim demo sebagai fallback profil */
+  if (!team && !espnRow) { page.innerHTML = UI.errorPage('Tim tidak ditemukan', 'Profil tim hanya tersedia untuk tim pada liga yang ter-cover data.', 'leagues', 'Pusat Liga'); return; }
+  const nm = team ? team.name : espnRow.name;
+  const lg = (team && (DEMO.leagues[team.league] || team.lgMeta)) ||
+    (espnLg ? (FOOTIQ_CONFIG.leagues.find(l => l.slug === espnLg.slug) || { flag: '⚽', name: espnLg.name || 'Liga' }) : { flag: '⚽', name: 'Liga', short: '' });
+  const P = espnRow ? espnRow.P : (team ? team.P : 0);
+  const Pts = espnRow ? espnRow.Pts : (team ? team.Pts : 0);
+  const GF = espnRow ? espnRow.GF : (team ? team.GF : 0);
+  const GA = espnRow ? espnRow.GA : (team ? team.GA : 0);
+  const GD = espnRow ? espnRow.GD : (team ? (team.GD ?? 0) : 0);
+  const pos = espnRow ? espnRow.pos : (team ? team.pos : '-');
+  const rating = team ? team.rating : Math.min(95, Math.max(55, Math.round(Pts / Math.max(P, 1) * 33)));
+  const crestObj = espnTeam ? { name: nm, logo: espnTeam.logo } : (team || { name: nm });
   const stats = {
-    ppg: +(team.Pts / team.P).toFixed(2), gpg: +(team.GF / team.P).toFixed(2),
-    gapg: +(team.GA / team.P).toFixed(2),
+    ppg: P ? +(Pts / P).toFixed(2) : 0,
+    gpg: P ? +(GF / P).toFixed(2) : 0,
+    gapg: P ? +(GA / P).toFixed(2) : 0,
   };
-  const form = StatsE.formOf(team.name, 5);
-  const streaks = StatsE.streaks(team.name);
-  const players = DEMO.players.filter(p => p.team === team.name);
-  const next = Sources.allUpcomingFallback().filter(m => m.home === team.name || m.away === team.name).slice(0, 4);
-  const radar = StatsE.radarMetrics({ ...stats, gd: team.GD ?? 0, form: streaks.form });
+  /* 5 laga terakhir: utamakan jadwal musim ESPN (sudah tuntas); fallback StatsE demo */
+  let form = [];
+  if (espnSched.length) {
+    const played = espnSched.filter(s => s.status === 'finished' && s.score).slice(-5).reverse();
+    form = played.map(s => {
+      const isH = s.home === nm;
+      const my = isH ? s.score.h : s.score.a, opp = isH ? s.score.a : s.score.h;
+      return { res: my > opp ? 'W' : my < opp ? 'L' : 'D', my, opp, isHome: isH, match: s };
+    });
+  } else if (team) { form = StatsE.formOf(team.name, 5); }
+  const streaks = team ? StatsE.streaks(team.name) : { form: form.map(f => f.res), win: 0, unbeaten: 0, conceded: 0, scored: 0, over25: 0, btts: 0 };
+  const players = (espnRoster.length ? espnRoster : DEMO.players.filter(p => p.team === (team ? team.name : '')));
+  /* jadwal: ESPN musim penuh utk upcoming, fallback allUpcomingFallback */
+  const next = espnSched.length
+    ? espnSched.filter(s => s.status === 'upcoming').slice(0, 5)
+    : Sources.allUpcomingFallback().filter(m => m.home === nm || m.away === nm).slice(0, 4);
+  const radar = StatsE.radarMetrics({ ...stats, gd: GD, form: streaks.form });
 
   page.innerHTML = `
     <span class="back-link" onclick="Router.go('leagues')">${UI.icon('back', 15)} Pusat Liga</span>
     <div class="match-hero" style="margin-bottom:16px">
       <div class="hero-grid" style="grid-template-columns:1fr 1.4fr 1fr">
-        <div class="hero-team">${UI.crest(team, 60)}<div class="name">${U.esc(team.name)}</div>
-          <span class="badge blue">${lg.flag} ${U.esc(lg.name)}</span></div>
+        <div class="hero-team">${UI.crest(crestObj, 60)}<div class="name">${U.esc(nm)}</div>
+          <span class="badge blue">${lg.flag} ${U.esc(lg.name)}</span>
+          ${espnRow ? `<span class="badge green" style="margin-top:6px">Data resmi ESPN</span>` : ''}</div>
         <div class="hero-score" style="display:grid;place-items:center;gap:10px">
           <div style="display:flex;gap:26px">
-            <div><b style="font-size:30px;font-weight:900;display:block">${team.Pts}</b><span class="tiny muted">POIN</span></div>
-            <div><b style="font-size:30px;font-weight:900;display:block">${team.pos}</b><span class="tiny muted">POSISI</span></div>
-            <div><b style="font-size:30px;font-weight:900;display:block;color:var(--accent)">${team.rating}</b><span class="tiny muted">RATING</span></div>
+            <div><b style="font-size:30px;font-weight:900;display:block">${Pts}</b><span class="tiny muted">POIN</span></div>
+            <div><b style="font-size:30px;font-weight:900;display:block">${pos}</b><span class="tiny muted">POSISI</span></div>
+            <div><b style="font-size:30px;font-weight:900;display:block;color:var(--accent)">${rating}</b><span class="tiny muted">RATING</span></div>
           </div>
-          ${UI.formDots(streaks.form)}
+          ${form.length ? form.map(f => `<span class="form-dot ${f.res}">${f.res}</span>`).join('') : ''}
           ${streaks.win >= 2 ? `<span class="streak-flame">${UI.icon('fire', 14)} ${streaks.win} kemenangan beruntun</span>` : ''}
         </div>
         <div class="hero-team" style="justify-content:center">
@@ -6340,12 +6967,12 @@ Views.teamDetail = async function (params) {
       <div class="kpi"><div class="ico green">${UI.icon('chart', 20)}</div><div><b>${stats.ppg}</b><span>poin per laga</span></div></div>
       <div class="kpi"><div class="ico blue">${UI.icon('ball', 20)}</div><div><b>${stats.gpg}</b><span>gol per laga</span></div></div>
       <div class="kpi"><div class="ico gold">${UI.icon('shield', 20)}</div><div><b>${stats.gapg}</b><span>gol kebobolan/laga</span></div></div>
-      <div class="kpi"><div class="ico red">${UI.icon('trend', 20)}</div><div><b>${team.GD == null ? '-' : (team.GD > 0 ? '+' : '') + team.GD}</b><span>selisih gol</span></div></div>
+      <div class="kpi"><div class="ico red">${UI.icon('trend', 20)}</div><div><b>${GD > 0 ? '+' : ''}${GD}</b><span>selisih gol</span></div></div>
     </div>
 
     <div class="grid g2" style="margin-top:18px">
       <div class="card">
-        <div class="card-title">${UI.icon('clock', 18)} 5 Laga Terakhir</div>
+        <div class="card-title">${UI.icon('clock', 18)} 5 Laga Terakhir ${espnSched.length ? '<span class="badge green" style="font-size:10px">ESPN</span>' : ''}</div>
         ${form.length ? form.map(f => `<div style="display:flex;align-items:center;gap:10px;padding:8px 0;border-bottom:1px solid var(--stroke)">
           <span class="form-dot ${f.res}">${f.res}</span>
           <span class="tiny" style="flex:1">${U.esc(f.match.home)} ${f.my} — ${f.opp} ${U.esc(f.match.away)}</span>
@@ -6357,17 +6984,23 @@ Views.teamDetail = async function (params) {
         <div class="tbl-wrap" style="border:none;background:none"><table class="tbl streak-table">
           <tbody>
             ${[['Kemenangan beruntun', streaks.win], ['Tidak terkalahkan', streaks.unbeaten], ['Kebobolan (tanpa clean sheet)', streaks.conceded], ['Selalu mencetak gol', streaks.scored], ['Laga Over 2.5 beruntun', streaks.over25], ['Laga BTTS beruntun', streaks.btts]].map(([l, v]) =>
-              `<tr><td>${l}</td><td class="num"><b style="color:${v >= 3 ? 'var(--gold)' : 'var(--text)'}">${v}</b> ${v >= 3 ? '🔥'.replace('🔥', '<span class="streak-flame">' + UI.icon('fire', 12) + '</span>') : ''}</td></tr>`).join('')}
+              `<tr><td>${l}</td><td class="num"><b style="color:${v >= 3 ? 'var(--gold)' : 'var(--text)'}">${v}</b> ${v >= 3 ? '<span class="streak-flame">' + UI.icon('fire', 12) + '</span>' : ''}</td></tr>`).join('')}
           </tbody></table></div>
       </div>
     </div>
 
-    <div class="sec-head"><h2>${UI.icon('ball', 19)} Jadwal ${U.esc(team.name)}</h2></div>
+    <div class="sec-head"><h2>${UI.icon('ball', 19)} Jadwal ${U.esc(nm)} ${espnSched.length ? '<span class="tiny muted">• jadwal musim ESPN</span>' : ''}</h2></div>
     ${next.length ? `<div style="display:grid;gap:10px">${next.map(m => UI.matchRow(m, { bookmark: true })).join('')}</div>`
       : UI.empty('clock', 'Belum ada jadwal', 'Pertandingan berikutnya tim ini akan tampil di sini.')}
 
-    ${players.length ? `<div class="sec-head"><h2>${UI.icon('player', 19)} Pemain Utama</h2></div>
-    <div class="grid g3">${players.map(p => `
+    ${players.length ? `<div class="sec-head"><h2>${UI.icon('player', 19)} ${espnRoster.length ? 'Roster Pemain (ESPN)' : 'Pemain Utama'}</h2></div>
+    <div class="grid g3">${players.slice(0, 18).map(p => espnRoster.length ? `
+      <div class="card">
+        <div style="display:flex;align-items:center;gap:12px">
+          ${p.foto ? `<img src="${U.esc(p.foto)}" alt="" style="width:40px;height:40px;border-radius:12px;object-fit:cover" loading="lazy">` : `<div class="avatar" style="width:40px;height:40px;border-radius:12px;display:grid;place-items:center;font-weight:800;background:${U.strColor(p.name)};color:#fff">${U.esc(U.initials(p.name))}</div>`}
+          <div><b>${U.esc(p.name)}</b><div class="tiny muted">${U.esc(p.pos)} ${p.no ? '• #' + U.esc(p.no) : ''}</div></div>
+        </div>
+      </div>` : `
       <div class="card hoverable" style="cursor:pointer" onclick="Router.go('player/${p.id}')">
         <div style="display:flex;align-items:center;gap:12px">
           <div class="avatar" style="width:40px;height:40px;border-radius:12px;display:grid;place-items:center;font-weight:800;background:${U.strColor(p.name)};color:#fff">${U.esc(U.initials(p.name))}</div>
@@ -6375,7 +7008,7 @@ Views.teamDetail = async function (params) {
           <div style="margin-left:auto"><span class="badge green">${p.goals} gol</span></div>
         </div>
       </div>`).join('')}</div>` : ''}
-    `;
+  `;
 
   /* seksi Berita tim dihapus (fitur berita dinonaktifkan) */
 };
@@ -6907,6 +7540,1569 @@ Views.settings = function () {
       }
     }).catch(() => {});
   })();
+})();
+
+</script>
+<script id="footiq-iq-engine">
+/* ============================================================
+   UPGRADE v4.2 — IQ ENGINE (INTELLIGENCE LAYER)
+   Tambahan modular: analisis AI/ML lanjutan (xG, momentum, fatigue,
+   fusi data, bobot dinamis, explainable AI). Seluruh kode aplikasi
+   lama TIDAK DIUBAH — layer ini hanya membaca data dari sumber yang
+   sudah berjalan dan menyuntikkan panel analisis tambahan.
+   ============================================================ */
+/* ==== 16_iq_engine.js — INTELLIGENCE LAYER (UPGRADE v4.2) ====
+   FootIQ AI — IQ Engine: lapisan analisis AI/ML modular di ATAS sistem yang
+   sudah berjalan. TIDAK ADA kode lama yang diubah/dihapus; modul ini hanya:
+     - MEMBACA data dari sumber yang sudah aktif (fsStage/LiveScore, ESPN,
+       SharpAPI odds, klasemen, AIE engine lama),
+     - menghitung indikator lanjutan (xG, momentum, fatigue, dst.),
+     - menyuntikkan panel "IQ Engine" pada halaman detail laga + badge IQ
+       pada halaman Prediksi (memakai komponen & desain yang sudah ada).
+   Arsitektur (modular, tiap modul bisa dikembangkan sendiri):
+     IQE.Index    — data processing layer: indeks riwayat musim per tim
+     IQE.Stats    — Advanced Team Performance (xG/xGA/xPTS/strength index)
+     IQE.Form     — Dynamic Form Analysis multi-periode berbobot waktu
+     IQE.Venue    — Home/Away Intelligence
+     IQE.Fatigue  — Fatigue Analysis
+     IQE.Context  — Match Context Analysis
+     IQE.Tactics  — Tactical Analysis (profil & matchup dari indikator)
+     IQE.Players  — Player Impact Analysis (+simulasi absensi)
+     IQE.Quality  — Data Quality Control & validasi
+     IQE.Fusion   — Statistical Data Fusion (agregasi multi-sumber)
+     IQE.Model    — AI Probability Model (bobot dinamis + ensemble)
+     IQE.Explain  — Explainable AI (narasi faktor)
+     IQE.Cache    — cache hasil analisis
+     IQE.Hooks    — integrasi UI (Router/Views, additive-only)
+   Semua modul dibungkus try/catch: kegagalan layer ini TIDAK BOLEH
+   mengganggu aplikasi utama.
+   ============================================================ */
+'use strict';
+
+const IQE = {
+  VERSION: '4.2.0',
+  LAYER: 'IQ Engine — Intelligence Layer',
+  /* bobot dasar faktor (spesifikasi upgrade); diubah dinamis oleh
+     IQE.Model.weights() sesuai kualitas data tiap laga */
+  BASE_WEIGHTS: { advanced: 30, player: 20, recent: 15, venue: 15, tactical: 10, fatigue: 5, external: 5 },
+  LEAGUE_AVG_FALLBACK: 1.36,
+
+  /* ---------- helper umum lapisan ini ---------- */
+  pct(x, d) { return U.pct(x, d === undefined ? 1 : d); },
+  /* rata-rata berbobot dengan peluruhan waktu (index 0 = terbaru) —
+     half-life ±4 laga: laga terbaru diberi bobot jauh lebih besar */
+  decay(n) { return 0.84 ** n; },
+  wAvg(vals) {
+    if (!vals.length) return 0;
+    let s = 0, w = 0;
+    vals.forEach((v, i) => { const k = this.decay(i); s += v * k; w += k; });
+    return w ? s / w : 0;
+  },
+  /* regresi linear sederhana (slope) utk tren */
+  slope(vals) {
+    const n = vals.length;
+    if (n < 2) return 0;
+    let sx = 0, sy = 0, sxy = 0, sxx = 0;
+    vals.forEach((v, i) => { sx += i; sy += v; sxy += i * v; sxx += i * i; });
+    const d = n * sxx - sx * sx;
+    return d ? (n * sxy - sx * sy) / d : 0;
+  },
+  std(vals) { return U.std(vals); },
+  idx100(x, center, span) { return U.clamp(Math.round(50 + (x - center) * (span || 40)), 0, 100); },
+};
+
+/* ================================================================
+   IQE.Index — DATA PROCESSING LAYER
+   Indeks global nama-ternormalisasi -> daftar laga selesai (musim berjalan)
+   dari seluruh stage LiveScore yang sudah termuat + hasil di Sources.matches.
+   Dibangun SEKALI lalu di-cache; dibangun ulang bila Sources memancarkan
+   data baru (epoch). Ini memenuhi: separate data processing layer, duplicate
+   checking (dedupe hari+lawan), missing data handling (event tanpa skor dibuang).
+   ================================================================ */
+IQE.Index = {
+  _ix: null,          // Map: normName -> [event]
+  _byDate: null,      // Map: 'yyyy-mm-dd|opp' -> true (duplikat checker)
+  _epoch: -1,
+
+  /* epoch naik tiap Sources.emit() — dipasang oleh IQE.Hooks.install() */
+  epoch() { return Sources._iqEpoch || 0; },
+
+  build(force) {
+    const ep = this.epoch();
+    if (this._ix && !force && ep === this._epoch) return this._ix;
+    const ix = new Map();
+    const dup = new Set();
+    const push = (name, ev) => {
+      const nn = U.normName(name);
+      if (!nn) return;
+      /* duplicate checking: satu tim tak bisa main 2x lawan sama pada hari sama */
+      const dk = nn + '|' + ev.day + '|' + U.normName(ev.opp);
+      if (dup.has(dk)) return;
+      dup.add(dk);
+      if (!ix.has(nn)) ix.set(nn, []);
+      ix.get(nn).push(ev);
+    };
+    /* sumber utama: stage LiveScore (riwayat musim penuh, real, gratis) */
+    for (const key of Object.keys(Sources.fsStage || {})) {
+      const st = Sources.fsStage[key];
+      const lgName = (st.meta && st.meta.name) || '';
+      for (const t of (st._evN || [])) {
+        const e = t.e;
+        if (!e || e.home_score == null || e.away_score == null) continue;
+        const day = String(e.start_time || '').slice(0, 10);
+        const base = { day, t: new Date(e.start_time || 0).getTime(), comp: lgName || key, src: 'livescore' };
+        push(e.home.name, Object.assign({ opp: e.away.name, isHome: true, gf: e.home_score, ga: e.away_score }, base));
+        push(e.away.name, Object.assign({ opp: e.home.name, isHome: false, gf: e.away_score, ga: e.home_score }, base));
+      }
+    }
+    /* sumber kedua: laga selesai di feed utama (skor live/flashscore/sharp/rff) */
+    for (const m of (Sources.matches || [])) {
+      if (m.status !== 'finished' || !m.score) continue;
+      const day = String(m.start || '').slice(0, 10);
+      const base = { day, t: new Date(m.start || 0).getTime(), comp: m.league || '', src: m.source || 'feed' };
+      push(m.home, Object.assign({ opp: m.away, isHome: true, gf: m.score.h, ga: m.score.a }, base));
+      push(m.away, Object.assign({ opp: m.home, isHome: false, gf: m.score.a, ga: m.score.h }, base));
+    }
+    /* urutkan terbaru dulu, batasi riwayat */
+    for (const [k, list] of ix) ix.set(k, list.sort((a, b) => (b.t || 0) - (a.t || 0)).slice(0, 44));
+    this._ix = ix; this._epoch = ep;
+    return ix;
+  },
+
+  /* riwayat satu tim, maksimal n laga; pencocokan longgar antar-sumber */
+  for(teamName, n) {
+    const ix = this.build();
+    const nn = U.normName(teamName);
+    if (!nn) return [];
+    let hit = ix.get(nn);
+    if (!hit) {  /* pencocokan longgar: "Man City" ~ "Manchester City" */
+      for (const [k, v] of ix) {
+        if (k.length >= 5 && nn.length >= 5 && (k.includes(nn) || nn.includes(k))) { hit = v; break; }
+      }
+    }
+    return (hit || []).slice(0, n || 30);
+  },
+
+  /* baseline gol liga: dari seluruh event stage (real); fallback konstanta AIE */
+  leagueBase(teamName) {
+    const nn = U.normName(teamName);
+    let tot = 0, n = 0;
+    for (const key of Object.keys(Sources.fsStage || {})) {
+      const st = Sources.fsStage[key];
+      const evs = (st.events || []).filter(e => e && e.status === 'finished' && e.home_score != null);
+      /* hanya hitung liga yang memuat tim ini -> baseline liga asalnya */
+      const mine = (st._evN || []).some(t => t.e && t.e.home_score != null &&
+        (this._eq(U.normName(t.e.home.name), nn) || this._eq(U.normName(t.e.away.name), nn)));
+      if (!mine || evs.length < 20) continue;
+      for (const e of evs) { tot += (e.home_score + e.away_score) / 2; n++; }
+    }
+    return n >= 20 ? +(tot / n).toFixed(3) : AIE.LEAGUE_AVG;
+  },
+  _eq(a, b) { return !!(a && b && (a === b || (a.length >= 5 && b.length >= 5 && (a.includes(b) || b.includes(a))))); },
+
+  /* berapa banyak sumber berbeda yang menyumbang riwayat utk satu tim */
+  sourceCount(hist) {
+    return new Set((hist || []).map(e => e.src)).size;
+  },
+};
+
+
+/* ================================================================
+   IQE.Stats — ADVANCED TEAM PERFORMANCE (point 1 upgrade)
+   xG / xGA / xPTS / Attack & Defense Strength / Goal Conversion
+   Quality / Chance Creation Quality / Defensive Stability Score.
+   Dasar perhitungan: riwayat musim real (hasil + skor, berbobot waktu,
+   lawan-disesuaikan via model kekuatan serang-pertahanan Dixon-Coles
+   ringan) + kalibrasi total gol pasar bila odds tersedia (data fusion).
+   Catatan metodologi: sumber yang berjalan tidak menyediakan data tembakan
+   per laga, sehingga xG di sini adalah ESTIMASI terkalibrasi (model +
+   pasar), bukan xG resmi opta. Indikator dipakai sebagai pembanding
+   kualitas antar tim, bukan klaim data tembakan.
+   ================================================================ */
+IQE.Stats = {
+  /* ringkasan berbobot satu tim dari riwayat (window maks n laga);
+     bila riwayat < 3 laga -> nilai NETRAL (bukan nol menyesatkan) */
+  profile(hist, leagueBase) {
+    const lb = leagueBase || AIE.LEAGUE_AVG;
+    const h = hist || [];
+    if (h.length < 3) {
+      return {
+        n: h.length, n5: Math.min(5, h.length), n10: h.length, n20: h.length,
+        ppg5: null, ppg10: null, ppg20: null,
+        gfW: lb, gaW: lb, att: 1, def: 1,
+        xg: +lb.toFixed(2), xga: +lb.toFixed(2), xpts: null,
+        csRate: null, conversion: null,
+        creation: 50, stability: 50, attackIndex: 50, defenseIndex: 50,
+        bttsRate: null, over25Rate: null, leagueBase: lb,
+      };
+    }
+    const w = list => {
+      let s = 0, wt = 0;
+      list.forEach((e, i) => { const k = IQE.decay(i); s += e * k; wt += k; });
+      return wt ? s / wt : 0;
+    };
+    const ppgOf = list => list.reduce((s, e) => s + (e.gf > e.ga ? 3 : e.gf === e.ga ? 1 : 0), 0) / Math.max(list.length, 1);
+    const cs = list => list.filter(e => e.ga === 0).length / Math.max(list.length, 1);
+    const w10 = h.slice(0, 10), w5 = h.slice(0, 5), w20 = h.slice(0, 20);
+    const gfW = w(w10.map(e => e.gf)), gaW = w(w10.map(e => e.ga));
+    const att = lb ? gfW / lb : 0;          // Attack Strength Index (relatif liga)
+    const def = lb ? gaW / lb : 0;           // Defense Strength Index (<1 = kuat)
+    /* xG estimasi: kualitas peluang yang diciptakan — kombinasi model
+       kekuatan (serang sendiri × pertahanan lawan rata-rata) dan realisasi
+       berbobot terkini */
+    const xg = +(lb * (0.55 * att + 0.45 * (gfW / lb))).toFixed(2);
+    const xga = +(lb * (0.55 * def + 0.45 * (gaW / lb))).toFixed(2);
+    /* xPTS: poin harapan vs lawan setara rata-rata liga (matriks Poisson) */
+    let xpts = null;
+    try {
+      const M = AIE.matrix(Math.max(0.2, lb * att), Math.max(0.2, lb * def));
+      xpts = +(3 * M.pH + M.pD).toFixed(2);
+    } catch (e) { /* diam */ }
+    return {
+      n: h.length, n5: w5.length, n10: w10.length, n20: w20.length,
+      ppg5: +ppgOf(w5).toFixed(2), ppg10: +ppgOf(w10).toFixed(2), ppg20: +ppgOf(w20).toFixed(2),
+      gfW: +gfW.toFixed(2), gaW: +gaW.toFixed(2),
+      att: +att.toFixed(3), def: +def.toFixed(3),
+      xg, xga, xpts,
+      csRate: cs(h.slice(0, 10)),
+      /* Goal Conversion Quality: efisiensi finishing = gol aktual / xG (1=tepat) */
+      conversion: xg > 0.2 ? +((gfW || 0) / xg).toFixed(2) : null,
+      /* Chance Creation Quality: peluang diciptakan per laga (indeks 0-100) */
+      creation: IQE.idx100(xg, lb),
+      /* Defensive Stability Score 0-100: clean sheet + ketahanan kebobolan */
+      stability: U.clamp(Math.round(100 * (0.55 * cs(h.slice(0, 10)) + 0.45 * Math.max(0, 1 - (gaW || 0) / (lb * 2)))), 0, 100),
+      attackIndex: IQE.idx100(att, 1),
+      defenseIndex: IQE.idx100(1 - (def - 1), 1),  // tinggi = pertahanan kuat
+      bttsRate: h.length ? +(h.slice(0, 10).filter(e => e.gf > 0 && e.ga > 0).length / Math.min(10, h.length)).toFixed(2) : null,
+      over25Rate: h.length ? +(h.slice(0, 10).filter(e => e.gf + e.ga > 2.5).length / Math.min(10, h.length)).toFixed(2) : null,
+      leagueBase: lb,
+    };
+  },
+
+  /* estimasi lambda laga: serang × pertahanan lawan, sadar-venue (home/away
+     split), penyesuaian momentum & kesegaran; dipakai IQE.Model */
+  lambdas(m, histH, histA, base, adj) {
+    const lb = base || AIE.LEAGUE_AVG;
+    const pH = IQE.Stats.profile(histH, lb), pA = IQE.Stats.profile(histA, lb);
+    /* venue split: kekuatan khusus main di kandang (utk tuan rumah) & tandang */
+    const vH = IQE.Venue.homeProfile(histH), vA = IQE.Venue.awayProfile(histA);
+    const attH = 0.62 * pH.att + 0.38 * (vH.att || pH.att);
+    const attA = 0.62 * pA.att + 0.38 * (vA.att || pA.att);
+    const defH = 0.62 * pH.def + 0.38 * (vH.def || pH.def);
+    const defA = 0.62 * pA.def + 0.38 * (vA.def || pA.def);
+    let lh = lb * attH * defA * AIE.HOME_ADV;
+    let la = lb * attA * defH / AIE.HOME_ADV * 1.02;
+    /* penyesuaian ringan: momentum & kesegaran (bobot kecil, tetap terukur) */
+    if (adj) {
+      if (adj.momentumDiff) lh *= 1 + 0.05 * adj.momentumDiff / 100, la *= 1 - 0.05 * adj.momentumDiff / 100;
+      if (adj.fatigueDiff) lh *= 1 - 0.04 * adj.fatigueDiff / 100, la *= 1 + 0.04 * adj.fatigueDiff / 100;
+      if (adj.attackAdjH) lh *= (1 - U.clamp(adj.attackAdjH, 0, 0.5));
+      if (adj.attackAdjA) la *= (1 - U.clamp(adj.attackAdjA, 0, 0.5));
+    }
+    lh = U.clamp(lh, 0.22, 4.0); la = U.clamp(la, 0.22, 4.0);
+    return { lh: +lh.toFixed(3), la: +la.toFixed(3), pH, pA, vH, vA };
+  },
+};
+
+/* ================================================================
+   IQE.Form — DYNAMIC FORM ANALYSIS (point 2)
+   Multi-periode 5/10/20 laga, berbobot waktu (laga terbaru lebih besar),
+   Momentum Score, Performance Trend (slope regresi), Consistency Score,
+   Attack Trend & Defensive Trend.
+   ================================================================ */
+IQE.Form = {
+  /* rating performa per laga 0..1: hasil (poin) + margin gol (klasik
+     performance rating sederhana, transparan & dapat dijelaskan) */
+  rating(e) { return U.clamp((e.gf > e.ga ? 3 : e.gf === e.ga ? 1 : 0) / 3 + 0.12 * U.clamp(e.gf - e.ga, -3, 3) / 3, 0, 1); },
+
+  analyze(hist) {
+    const h = hist || [];
+    if (h.length < 3) {
+      return { n: h.length, ppg: null, momentum: 50, perfTrend: 50, consistency: 50, attackTrend: 50, defenseTrend: 50, last5: null };
+    }
+    const r = h.slice(0, 10).map(e => this.rating(e));
+    const gf10 = h.slice(0, 10).map(e => e.gf), ga10 = h.slice(0, 10).map(e => e.ga);
+    const wR = IQE.wAvg(h.slice(0, 5).map(e => this.rating(e)));
+    return {
+      n: h.length,
+      ppg: IQE.wAvg(h.slice(0, 10).map(e => e.gf > e.ga ? 3 : e.gf === e.ga ? 1 : 0)),
+      /* Momentum 0-100: deviasi rating 5 laga terbaru (berbobot) dari titik
+         netral 0.5 — positif = sedang naik daun */
+      momentum: U.clamp(Math.round(50 + (wR - 0.5) * 130), 0, 100),
+      /* tren performa: slope regresi linear 10 laga terakhir */
+      perfTrend: U.clamp(Math.round(50 + IQE.slope(r) * 140), 0, 100),
+      /* konsistensi: variasi rating (rendah-variasi = konsisten) */
+      consistency: U.clamp(Math.round(100 * (1 - Math.min(1, IQE.std(r) / 0.40))), 0, 100),
+      attackTrend: U.clamp(Math.round(50 + IQE.slope(gf10) * 38), 0, 100),
+      defenseTrend: U.clamp(Math.round(50 - IQE.slope(ga10) * 38), 0, 100),
+      last5: h.slice(0, 5).map(e => (e.gf > e.ga ? 'W' : e.gf === e.ga ? 'D' : 'L')).join('') || null,
+    };
+  },
+};
+
+/* ================================================================
+   IQE.Venue — HOME/AWAY INTELLIGENCE (point 3)
+   Kinerja khusus main di kandang / tandang: poin, gol, xG venue,
+   clean sheet kandang, ketahanan menghadapi tekanan saat tandang.
+   ================================================================ */
+IQE.Venue = {
+  _split(hist, isHome) {
+    const h = (hist || []).filter(e => e.isHome === isHome);
+    if (!h.length) return { n: 0 };
+    const ppg = h.reduce((s, e) => s + (e.gf > e.ga ? 3 : e.gf === e.ga ? 1 : 0), 0) / h.length;
+    const gf = IQE.wAvg(h.slice(0, 12).map(e => e.gf)), ga = IQE.wAvg(h.slice(0, 12).map(e => e.ga));
+    return {
+      n: h.length, ppg: +ppg.toFixed(2), gf: +gf.toFixed(2), ga: +ga.toFixed(2),
+      csRate: +(h.filter(e => e.ga === 0).length / h.length).toFixed(2),
+      att: gf > 0 ? gf : 0, def: ga > 0 ? ga : 2.0,
+    };
+  },
+  homeProfile(hist) { return this._split(hist, true); },
+  awayProfile(hist) { return this._split(hist, false); },
+
+  /* ketahanan tandang: poin yang selamat setelah kebobolan >=1 */
+  resilience(hist) {
+    const away = (hist || []).filter(e => !e.isHome && e.ga >= 1);
+    if (!away.length) return null;
+    return +(away.reduce((s, e) => s + (e.gf > e.ga ? 3 : e.gf === e.ga ? 1 : 0), 0) / (3 * away.length)).toFixed(2);
+  },
+  /* dominasi kandang: porsi kemenangan dengan margin 2+ */
+  dominance(hist) {
+    const home = (hist || []).filter(e => e.isHome);
+    const wins = home.filter(e => e.gf > e.ga);
+    if (!wins.length) return null;
+    return +(wins.filter(e => e.gf - e.ga >= 2).length / wins.length).toFixed(2);
+  },
+};
+
+/* ================================================================
+   IQE.Fatigue — FATIGUE ANALYSIS (point 7)
+   Jumlah laga terakhir (14/28 hari), hari istirahat, beban laga.
+   Skor 0-100 (tinggi = segar) + diferensial antar tim utk model.
+   ================================================================ */
+IQE.Fatigue = {
+  compute(hist, matchStart) {
+    const t0 = matchStart ? new Date(matchStart).getTime() : Date.now();
+    const inDays = d => (hist || []).filter(e => e.t && t0 - e.t <= d * 864e5 && t0 - e.t >= 0).length;
+    const m14 = inDays(14), m28 = inDays(28);
+    const last = (hist || []).length ? hist[0].t : null;
+    const restDays = last ? Math.max(0, Math.round((t0 - last) / 864e5)) : null;
+    /* skor kesegaran: penalti utk kepadatan laga & istirahat kurang */
+    const score = U.clamp(Math.round(100
+      - 11 * Math.max(0, m14 - 3)
+      - 8 * Math.max(0, m28 - 6)
+      - 9 * Math.max(0, 3 - (restDays == null ? 3 : restDays))), 5, 100);
+    return { m14, m28, restDays, score };
+  },
+};
+
+/* ================================================================
+   IQE.Context — MATCH CONTEXT ANALYSIS (point 6)
+   Posisi klasemen, kepentingan laga (balapan gelar / degradasi / Eropa /
+     piala / tengah tabel), motivasi, kepadatan jadwal lintas kompetisi.
+   ================================================================ */
+IQE.Context = {
+  compute(m, metaH, metaA, histH, histA) {
+    const teamCtx = (meta, hist) => {
+      const pos = meta && meta.pos, P = meta && meta.P;
+      const teams = meta && meta.P ? 20 : null;
+      const stage = P ? U.clamp(+(P / 38).toFixed(2), 0, 1) : null;   // porsi musim berjalan
+      let tag = 'tengah-tabel', motivation = 55;
+      if (pos && pos <= 3) { tag = 'balapan gelar / zona Champions'; motivation = 82; }
+      else if (pos && pos <= 6) { tag = 'perebutan tiket Eropa'; motivation = 72; }
+      else if (pos && pos >= 16 && pos <= 18) { tag = 'zona degradasi — wajib meraih poin'; motivation = 80; }
+      else if (pos && pos === 19) { tag = 'terancam degradasi'; motivation = 74; }
+      else if (pos && pos <= 10) { tag = 'tengah-atas'; motivation = 60; }
+      /* kepadatan lintas kompetisi (21 hari): liga + piala/Eropa */
+      const comps = new Set((hist || []).filter(e => e.t && Date.now() - e.t <= 21 * 864e5).map(e => e.comp));
+      return { pos, tag, motivation, stage, compsIn21d: comps.size, compNames: [...comps].slice(0, 3) };
+    };
+    const ch = teamCtx(metaH, histH), ca = teamCtx(metaA, histA);
+    /* kepentingan laga gabungan: tinggi bila salah satu tim di zona krusial
+       atau laga piala (knockout) */
+    const isCup = /cup|piala|copa|pokal|trophy|super cup|supercoppa/i.test(String(m.league || ''));
+    const importance = U.clamp(Math.round(isCup ? 78 : (ch.motivation + ca.motivation) / 2), 20, 95);
+    return {
+      h: ch, a: ca, isCup, importance,
+      label: isCup ? 'Laga piala (knockout) — intensitas tinggi' :
+        (ch.tag !== 'tengah-tabel' || ca.tag !== 'tengah-tabel') ? 'Konteks klasemen krusial bagi salah satu tim' : 'Laga reguler liga',
+    };
+  },
+};
+
+/* ================================================================
+   IQE.Tactics — TACTICAL ANALYSIS (point 5)
+   Profil gaya bermain & matchup, DIKALKULASI dari indikator terukur
+   (indeks serang, pertahanan, tempo lingkungan gol, pola margin kemenangan,
+   tingkat BTTS/over, venue). Sumber yang berjalan tidak menyediakan data
+   possession/pressing per laga — posisi sayap/build-up/pressing detail TIDAK
+   diklaim; yang dijelaskan adalah keunggulan taktik berbasis indikator
+   terukur, dan kolom yang datanya belum tersedia diberi tahu terbuka.
+   ================================================================ */
+IQE.Tactics = {
+  profile(name, prof, form, venue, isHome) {
+    const att = prof.attackIndex, def = prof.defenseIndex;
+    const tempo = (prof.over25Rate || 0);
+    /* klasifikasi gaya dari kuadran indeks */
+    let style, desc;
+    if (att >= 58 && def >= 55) { style = 'Dominan Menyerang'; desc = 'menekan tinggi & menguasai ritme lewat volume peluang besar'; }
+    else if (att >= 58) { style = 'Ofensif Berisiko'; desc = 'serangan produktif namun pertahanan di bawah rata-rata liga — laga cenderung terbuka'; }
+    else if (def >= 58) { style = 'Solid-Defensif'; desc = 'bertahan rapat, efisien, mematikan ruang transisi lawan'; }
+    else if (att < 45 && def < 45) { style = 'Bertahan Rapat'; desc = 'mengecilkan ruang, bertumpu pada blok rendah dan bola mati'; }
+    else { style = 'Seimbang'; desc = 'tidak menonjol di salah satu fase; bermain efisien sesuai situasi laga'; }
+    return {
+      name, style, desc,
+      att, def, tempo,
+      momentum: form ? form.momentum : null,
+      /* ciri lingkungan gol: tim penuh gol atau laga ketat */
+      goalEnv: tempo >= 0.55 ? 'ladang gol (Over 2.5 di ' + Math.round(tempo * 100) + '% laga)' :
+        tempo <= 0.4 ? 'laga ketat (Under dominan)' : 'tempo menengah',
+    };
+  },
+
+  /* matchup: sisi kuat vs sisi lemah lawan -> daftar keunggulan taktik terukur */
+  matchup(m, sH, sA, formH, formA, vH, vA) {
+    const out = [];
+    const edge = (side, label, mine, opp, unit, high) => {
+      const d = high ? (mine - opp) : (opp - mine);   // high=true: nilai besar = lebih baik
+      if (Math.abs(d) < 8) return;
+      out.push({ side, label, mine: Math.round(mine), opp: Math.round(opp), delta: Math.round(Math.abs(d)), unit });
+    };
+    edge('h', 'Serangan vs Pertahanan Lawan', sH.attackIndex, sA.defenseIndex, 'poin indeks', true);
+    edge('a', 'Serangan vs Pertahanan Lawan', sA.attackIndex, sH.defenseIndex, 'poin indeks', true);
+    edge('h', 'Stabilitas Pertahanan', sH.stability, sA.stability, 'skor', true);
+    edge('h', 'Momentum', formH ? formH.momentum : 50, formA ? formA.momentum : 50, 'skor', true);
+    if (vH && vH.n >= 3 && vA && vA.n >= 3) edge('h', 'Kekuatan Venue (kandang vs rekor tandang)', vH.ppg * 33, vA.ppg * 33, 'ppg×', true);
+    return {
+      edges: out.sort((x, y) => y.delta - x.delta),
+      /* narasi: kenapa satu tim unggul taktik (Explainable) */
+      narrative() {
+        if (!out.length) return 'Kedua tim relatif seimbang secara indikator — tidak ada keunggulan taktik terukur yang signifikan.';
+        const top = out[0];
+        const who = top.side === 'h' ? m.home : m.away;
+        const opp = top.side === 'h' ? m.away : m.home;
+        return who + ' unggul pada "' + top.label + '" (' + top.mine + ' vs ' + top.opp + ' ' + top.unit + '). ' +
+          'Kombinasi keunggulan terukur ini yang membuat model memberi bobot lebih pada ' + who + ' dibanding ' + opp + '.';
+      },
+      unavailable: 'Data possession, pressing, formasi & penguasaan sayap belum tersedia dari sumber aktif — modul taktik memakai indikator terukur (indeks serang/pertahanan, tempo gol, venue).',
+    };
+  },
+};
+
+/* ================================================================
+   IQE.Players — PLAYER IMPACT ANALYSIS (point 4)
+   Sumber data pemain yang SUDAH berjalan di aplikasi: roster ESPN
+   (API.espn.roster) + pemain kunci ESPN summary (API.espn.summary) bila
+   laga punya espnId. Cedera/suspensi resmi tidak tersedia dari sumber
+   aktif — karena itu modul menyediakan SIMULATOR DAMPAK: pengguna memilih
+   pemain yang diperkirakan absen, engine menghitung Impact Score dan
+   menyesuaikan Attack Strength / Team Confidence / probabilitas.
+   ================================================================ */
+IQE.Players = {
+  _rosterCache: new Map(),   // teamName -> roster[] | null
+
+  /* cari (espnLeagueCode, espnTeamId) dari klasemen ESPN yang termuat */
+  espnTeamRef(teamName) {
+    const nn = U.normName(teamName);
+    if (!nn) return null;
+    for (const [slug, rows] of Object.entries(Sources.espnStandings || {})) {
+      const cfg = (FOOTIQ_CONFIG.api.espn.leagues || []).find(e => e.slug === slug);
+      if (!cfg || !cfg.code) continue;
+      for (const r of rows || []) {
+        const rn = U.normName(r.name);
+        if (rn === nn || (rn.length >= 5 && nn.length >= 5 && (rn.includes(nn) || nn.includes(rn)))) {
+          return { code: cfg.code, teamId: r.espnTeamId };
+        }
+      }
+    }
+    return null;
+  },
+
+  async roster(teamName) {
+    if (this._rosterCache.has(teamName)) return this._rosterCache.get(teamName);
+    let out = null;
+    try {
+      const ref = this.espnTeamRef(teamName);
+      if (ref) out = await API.espn.roster(ref.code, ref.teamId);
+      out = (out || []).map(p => ({
+        id: p.id, name: p.name,
+        pos: /gk|^g$/i.test(p.pos) ? 'GK' : /^d/i.test(p.pos) ? 'DF' : /^m/i.test(p.pos) ? 'MF' : /^f/i.test(p.pos) ? 'FW' : (p.pos || '?'),
+        no: p.no, foto: p.foto,
+      }));
+    } catch (e) { out = null; }
+    this._rosterCache.set(teamName, out);
+    return out;
+  },
+
+  /* bobot posisi terhadap kekuatan serangan (share gol rata-rata posisi) */
+  POS_W: { FW: 0.16, MF: 0.07, DF: 0.02, GK: 0 },
+
+  /* dampak satu absensi (share serangan turun + penalti keyakinan) */
+  absenceImpact(player, roster, keyPlayers) {
+    const pos = player.pos || '?';
+    let share = this.POS_W[pos] !== undefined ? this.POS_W[pos] : 0.05;
+    /* pemain kunci (top-skor tim) berdampak lebih besar */
+    const isKey = (keyPlayers || []).some(k => U.normName(k) === U.normName(player.name));
+    if (isKey) share *= 1.55;
+    /* kedalaman skuad: makin banyak pemain pengganti seposisi, makin kecil dampak */
+    const depth = (roster || []).filter(p => p.pos === pos).length;
+    const depthFactor = depth >= 3 ? 0.75 : depth === 2 ? 0.9 : 1;
+    return {
+      share: +(share * depthFactor).toFixed(3),
+      confidencePenalty: Math.round((isKey ? 5 : 2) * depthFactor),
+      isKey,
+    };
+  },
+
+  /* kalkulasi dampak kumulatif satu tim; menghasilkan penyesuaian utk model */
+  impactFor(absentNames, roster, keyPlayers) {
+    const attackAdj = U.clamp((absentNames || []).reduce((s, nm) => {
+      const p = (roster || []).find(x => U.normName(x.name) === U.normName(nm));
+      return s + (p ? this.absenceImpact(p, roster, keyPlayers).share : 0);
+    }, 0), 0, 0.45);
+    const confPenalty = U.clamp((absentNames || []).reduce((s, nm) => {
+      const p = (roster || []).find(x => U.normName(x.name) === U.normName(nm));
+      return s + (p ? this.absenceImpact(p, roster, keyPlayers).confidencePenalty : 0);
+    }, 0), 0, 12);
+    return { attackAdj: +attackAdj.toFixed(3), confPenalty };
+  },
+
+  /* snapshot status pemain utk satu laga (roster + pemain kunci) */
+  stateFor(m) {
+    const side = (name) => {
+      const r = this._rosterCache.get(name);
+      return { roster: r || null, keyPlayers: (r && r._keyPlayers) || [], attempted: r !== undefined };
+    };
+    const h = side(m.home), a = side(m.away);
+    return { h, a, loaded: !!(h.attempted && a.attempted) };
+  },
+
+  /* muat roster kedua tim (dari sumber ESPN yang sudah berjalan) + pemain
+     kunci dari ESPN summary bila laga punya espnId; async, hasilnya masuk
+     cache lalu panel diperbarui oleh Hooks. Tidak memblokir analisis inti. */
+  async ensurePlayers(m) {
+    const jobs = [this.roster(m.home), this.roster(m.away)];
+    if (m.espnId) {
+      const code = (FOOTIQ_CONFIG.api.espn.leagues.find(e => e.slug === m.leagueSlug) || {}).code || 'eng.1';
+      jobs.push(API.espn.summary(code, m.espnId).catch(() => null));
+    } else jobs.push(Promise.resolve(null));
+    const [rh, ra, sum] = await Promise.all(jobs);
+    /* pemain kunci (top scorer dsb.) dari summary — parsing defensif */
+    const keyOf = (teamName, roster) => {
+      if (!sum || !sum.leaders || !roster) return [];
+      const nn = U.normName(teamName);
+      const keys = [];
+      for (const L of sum.leaders) {
+        const tn = U.normName(L.team && L.team.displayName);
+        if (nn && tn && !IQE.Index._eq(tn, nn)) continue;
+        for (const l of (L.leaders || [])) {
+          const nm = l.athlete && (l.athlete.displayName || l.athlete.fullName) ||
+            l.athletes && l.athletes[0] && (l.athletes[0].displayName || l.athletes[0].fullName);
+          if (nm && !keys.includes(nm)) keys.push(nm);
+        }
+      }
+      return keys.slice(0, 5);
+    };
+    if (rh && rh.length) { rh._keyPlayers = keyOf(m.home, rh); this._rosterCache.set(m.home, rh); }
+    if (ra && ra.length) { ra._keyPlayers = keyOf(m.away, ra); this._rosterCache.set(m.away, ra); }
+    /* roster kosong (belum ter-cover / klasemen belum termuat): hapus entri
+       kosongnya agar percobaan ulang berikutnya benar-benar memanggil API lagi */
+    if (!(rh && rh.length)) this._rosterCache.delete(m.home);
+    if (!(ra && ra.length)) this._rosterCache.delete(m.away);
+    /* reset cache analisis agar laporan berikut memakai data pemain */
+    IQE.Cache._m.clear();
+  },
+};
+
+
+/* ================================================================
+   IQE.Quality — DATA QUALITY CONTROL (point 14)
+   Validasi kelengkapan, kesegaran, duplikasi (sudah di Index), penanganan
+   data hilang, verifikasi timestamp, skor keandalan sumber. Jika data
+   kurang -> confidence diturunkan, TIDAK ADA analisis dengan keyakinan palsu.
+   ================================================================ */
+IQE.Quality = {
+  assess(m, histH, histA, cons) {
+    const checks = [];
+    const add = (label, ok, detail, weight) => checks.push({ label, ok: !!ok, detail, weight: weight || 10 });
+    /* 1. kedalaman riwayat: basis indikator lanjutan */
+    const dh = Math.min(histH.length, 10), da = Math.min(histA.length, 10);
+    add('Riwayat musim tim tuan rumah', dh >= 6, dh ? dh + ' laga terekam' : 'tidak ada', 26);
+    add('Riwayat musim tim tamu', da >= 6, da ? da + ' laga terekam' : 'tidak ada', 26);
+    /* 2. klasemen real */
+    const { h, a } = Sources.matchTeamsMeta(m);
+    add('Klasemen musim (GF/GA/P)', !!(h && h.GF !== undefined && a && a.GF !== undefined), 'jalur statistik klasemen', 16);
+    /* 3. odds pasar live */
+    add('Konsensus odds bookmaker', !!(cons && cons.live), cons && cons.live ? (cons.book || 'live') : 'estimasi internal', 14);
+    /* 4. kesegaran data (timestamp verification) */
+    const newest = Math.max(histH[0] ? histH[0].t || 0 : 0, histA[0] ? histA[0].t || 0 : 0);
+    const ageDays = newest ? (Date.now() - newest) / 864e5 : null;
+    add('Kesegaran data terakhir', ageDays != null && ageDays <= 10,
+      ageDays == null ? 'tidak ada riwayat' : 'laga terakhir ' + Math.round(ageDays) + ' hari lalu', 8);
+    /* 5. jumlah sumber berkontribusi (source reliability scoring) */
+    const srcs = new Set([...histH, ...histA].map(e => e.src));
+    add('Keanekaragaman sumber', srcs.size >= 2, srcs.size + ' sumber riwayat aktif', 10);
+    /* skor total berbobot */
+    const total = checks.reduce((s, c) => s + (c.ok ? c.weight : 0), 0);
+    const max = checks.reduce((s, c) => s + c.weight, 0);
+    return { score: Math.round(100 * total / max), checks, histDepthH: dh, histDepthA: da, sources: [...srcs] };
+  },
+};
+
+/* ================================================================
+   IQE.Fusion — STATISTICAL DATA FUSION (point 8)
+   Agregasi multi-sumber: model IQ, pasar (de-vig), engine lama (AIE),
+   rating klasemen. Bandingkan data antar-sumber, hitung keandalan
+   masing-masing, hasilkan nilai gabungan + ukuran kesepakatan (agreement).
+   ================================================================ */
+IQE.Fusion = {
+  /* probabilitas implisit pasar (hapus overround, proporsional) */
+  devig(cons) {
+    if (!cons || !cons.h || !cons.d || !cons.a || cons.h <= 1) return null;
+    const raw = [1 / cons.h, 1 / cons.d, 1 / cons.a];
+    const s = raw[0] + raw[1] + raw[2];
+    return { pH: raw[0] / s, pD: raw[1] / s, pA: raw[2] / s, overround: +(s - 1).toFixed(3) };
+  },
+  /* total gol implisit pasar dari odds O/U 2.5 (bisection) — dipakai
+     mengkalibrasi estimasi xG gabungan */
+  marketTotal(odds) {
+    const tg = odds && odds.consensus && odds.consensus.total_goals;
+    if (!tg || !tg.over || tg.over <= 1) return null;
+    const pOver = U.clamp(1 / tg.over, 0.03, 0.97);
+    let lo = 0.5, hi = 5.2;
+    const pAt = lam => { let p = 0; for (let k = 3; k <= 12; k++) p += U.poisson(k, lam); return p; };
+    for (let i = 0; i < 34; i++) {
+      const mid = (lo + hi) / 2;
+      if (pAt(mid) > pOver) lo = mid; else hi = mid;
+    }
+    return +((lo + hi) / 2).toFixed(2);
+  },
+  /* gabungan probabilitas dari beberapa model berbobot keandalan */
+  blend(models) {
+    /* models: [{pH,pD,pA,weight,label}] — weight sudah ternormalisasi */
+    const wsum = models.reduce((s, x) => s + x.weight, 0) || 1;
+    const out = { pH: 0, pD: 0, pA: 0 };
+    for (const m of models) {
+      out.pH += m.pH * m.weight / wsum; out.pD += m.pD * m.weight / wsum; out.pA += m.pA * m.weight / wsum;
+    }
+    return out;
+  },
+  /* kesepakatan antar model (0-100): rendah = model saling bertentangan */
+  agreement(models) {
+    if (!models || models.length < 2) return 60;
+    let spread = 0, n = 0;
+    for (let i = 0; i < models.length; i++) for (let j = i + 1; j < models.length; j++) {
+      spread = Math.max(spread, Math.abs(models[i].pH - models[j].pH)); n++;
+    }
+    return U.clamp(Math.round(100 - spread * 420), 5, 100);
+  },
+};
+
+/* ================================================================
+   IQE.Model — AI PROBABILITY MODEL (points 9 & 11)
+   Input: statistik tim (xG/kekuatan), form terkini berbobot, kondisi
+   pemain (simulator absensi), taktik, venue, jadwal/fatigue, konteks.
+   Output: Home/Draw/Away probability + Confidence + Reliability + faktor
+   terbesar. Bobot faktor DINAMIS mengikuti kualitas data laga tersebut.
+   ================================================================ */
+IQE.Model = {
+  /* bobot efektif: dasar spesifikasi, disesuaikan ketersediaan data lalu
+     dinormalisasi kembali ke 100% */
+  weights(quality, hasRoster, hasOdds, hasHistory) {
+    const w = { ...IQE.BASE_WEIGHTS };
+    if (!hasHistory) { w.advanced = 14; w.recent = 6; w.venue = 8; w.tactical = 6; }
+    else if (quality.histDepthH < 6 || quality.histDepthA < 6) { w.advanced = 22; w.recent = 10; w.venue = 10; }
+    if (!hasRoster) w.player = 6;
+    if (!hasOdds) { /* tanpa pasar: statistik memikul lebih besar */ w.advanced += 6; w.recent += 3; w.venue += 3; }
+    const s = Object.values(w).reduce((x, y) => x + y, 0);
+    for (const k of Object.keys(w)) w[k] = +(w[k] * 100 / s).toFixed(1);
+    return w;
+  },
+
+  /* hitung probabilitas final + semua komponennya */
+  compute(m, ctx) {
+    /* ctx: histH, histA, quality, cons, lambdasIQ (dari Stats.lambdas dgn adj),
+       formH, formA, vH, vA, fatigueH, fatigueA, context, tactics, simAdj */
+    const M = [];
+    const mk = AIE.matrix(ctx.lh, ctx.la);
+    M.push({ id: 'iql', label: 'Model IQ Lanjutan (xG berbobot waktu, sadar-venue)', pH: mk.pH, pD: mk.pD, pA: mk.pA, base: 0.30 });
+    const dev = IQE.Fusion.devig(ctx.cons);
+    if (dev) M.push({ id: 'mkt', label: 'Konsensus Pasar (SharpAPI/ESPN, de-vig)', pH: dev.pH, pD: dev.pD, pA: dev.pA, base: 0.42 });
+    /* engine lama dipertahankan sbg anggota ensemble — bukan diganti */
+    try {
+      const old = AIE.predict(m);
+      const p1 = old.markets['1x2'];
+      M.push({ id: 'aie', label: 'Engine Poisson lama (AIE, terkalibrasi pasar)', pH: p1.h, pD: p1.d, pA: p1.a, base: 0.18 });
+      if (old && old.lh != null) M[M.length - 1].lambdas = [old.lh, old.la];
+    } catch (e) { /* diam */ }
+    /* model rating klasemen (ppg) */
+    const { h, a } = Sources.matchTeamsMeta(m);
+    if (h && a && h.ppg != null && a.ppg != null && h.P >= 5 && a.P >= 5) {
+      const sH = h.ppg + 0.35, sA = a.ppg;
+      const pH = sH / (sH + sA + 0.6), pA = sA / (sH + sA + 0.6), pD = 1 - pH - pA;
+      M.push({ id: 'rate', label: 'Rating Kekuatan (poin/laga klasemen)', pH, pD, pA, base: 0.10 });
+    }
+    /* keandalan per model -> bobot akhir */
+    for (const mo of M) {
+      mo.reliability = mo.id === 'mkt' ? 0.92 : mo.id === 'iql' ? U.clamp(0.35 + 0.06 * Math.min(ctx.quality.histDepthH, ctx.quality.histDepthA), 0.35, 0.9) : mo.id === 'aie' ? 0.72 : 0.55;
+      mo.weight = mo.base * mo.reliability;
+    }
+    const base = IQE.Fusion.blend(M);
+    const agree = IQE.Fusion.agreement(M.filter(x => x.id !== 'rate'));
+    return { models: M, base, agreement: agree };
+  },
+
+  /* FAKTOR TILT: terjemah tiap kelompok faktor jadi poin probabilitas,
+     masing-masing dikali bobot efektifnya (bobot dinamis).
+     Konvensi: side = arah ('h'/'a'), points = MAGNITUDO (selalu positif) */
+  tilts(m, s) {
+    const t = [];
+    const push = (factor, side, points, detail) => {
+      if (points) t.push({ factor, side, points: +Math.abs(points).toFixed(2), detail });
+    };
+    /* 1. advanced statistics: edge model IQ vs dasar ensemble (dikalikan
+       kecil — model IQ sudah terwakili di dalam ensemble, ini hanya
+       komponen tilt tambahannya, bukan double counting penuh) */
+    const iql = s.models.find(x => x.id === 'iql');
+    if (iql) push('advanced', iql.pH > s.base.pH ? 'h' : 'a', (iql.pH - s.base.pH) * 100 * 0.25 * (s.w.advanced / 30), 'Model statistik lanjutan (xG berbobot) condong ' + (iql.pH > s.base.pH ? m.home : m.away) + ' vs rata-rata gabungan');
+    /* 2. player condition: absensi tersimulasi */
+    if (s.simAdj && (s.simAdj.h.attackAdj || s.simAdj.a.attackAdj)) {
+      const d = (s.simAdj.a.attackAdj - s.simAdj.h.attackAdj) * 100 * (s.w.player / 20);
+      const moreHit = d >= 0 ? m.away : m.home;
+      push('player', d >= 0 ? 'h' : 'a', d * 0.15, 'Simulasi kondisi pemain: kekuatan serangan ' + U.esc(moreHit) + ' tertekan absensi');
+    }
+    /* 3. recent performance: momentum & tren */
+    const mom = ((s.formH.momentum - s.formA.momentum) + (s.formH.perfTrend - s.formA.perfTrend)) / 2;
+    push('recent', mom >= 0 ? 'h' : 'a', mom * 0.06 * (s.w.recent / 15), 'Momentum & tren performa terkini berbeda ' + Math.abs(Math.round(mom)) + ' poin (skala 0-100)');
+    /* 4. venue */
+    if (s.vH && s.vH.n >= 3 && s.vA && s.vA.n >= 3) {
+      const vd = (s.vH.ppg - 1.55) - (s.vA.ppg - 1.15);
+      push('venue', vd >= 0 ? 'h' : 'a', vd * 1.6 * (s.w.venue / 15), 'Kinerja kandang ' + s.vH.ppg.toFixed(2) + ' ppg vs rekor tandang lawan ' + s.vA.ppg.toFixed(2) + ' ppg');
+    }
+    /* 5. tactical matchup */
+    if (s.tactics && s.tactics.edges.length) {
+      const top = s.tactics.edges[0];
+      push('tactical', top.side, top.delta * 0.055 * (s.w.tactical / 10), top.label + ': ' + top.mine + ' vs ' + top.opp);
+    }
+    /* 6. schedule/fatigue */
+    if (s.fatigueH && s.fatigueA) {
+      const fd = s.fatigueA.score - s.fatigueH.score;
+      push('fatigue', fd >= 0 ? 'h' : 'a', fd * 0.02 * (s.w.fatigue / 5), 'Kesegaran: ' + s.fatigueH.score + ' vs ' + s.fatigueA.score + ' (istirahat ' + (s.fatigueH.restDays == null ? '?' : s.fatigueH.restDays) + ' vs ' + (s.fatigueA.restDays == null ? '?' : s.fatigueA.restDays) + ' hari)');
+    }
+    /* 7. external: motivasi konteks klasemen */
+    push('external', s.context.h.motivation >= s.context.a.motivation ? 'h' : 'a', Math.abs(s.context.h.motivation - s.context.a.motivation) * 0.03 * (s.w.external / 5), 'Motivasi konteks: ' + s.context.h.tag + ' (' + s.context.h.motivation + ') vs ' + s.context.a.tag + ' (' + s.context.a.motivation + ')');
+    return t;
+  },
+
+  /* aplikasikan tilt ke probabilitas dasar: net dalam POIN PERSEN (0-8),
+     dikonversi ke fraksi lalu ditransfer H<->A (sebagian kecil diserap seri),
+     normalisasi proporsional — tanpa clamp yang bisa menggelembungkan nilai */
+  apply(base, tilts) {
+    let net = U.clamp(tilts.reduce((s, x) => s + (x.side === 'h' ? x.points : -x.points), 0), -8, 8);
+    const t = net / 100;
+    let pH = Math.max(0.012, base.pH + t * 0.70);
+    let pA = Math.max(0.012, base.pA - t * 0.70);
+    let pD = Math.max(0.10, base.pD - t * 0.05);
+    const s = pH + pD + pA;
+    return { pH: pH / s, pD: pD / s, pA: pA / s, netTilt: +net.toFixed(2) };
+  },
+};
+
+/* ================================================================
+   IQE.Explain — EXPLAINABLE AI (point 10)
+   Setiap angka wajib beralasan: daftar faktor terbesar berperingkat +
+   narasi bernomor "kenapa tim X difavoritkan", plus analisis kelemahan.
+   ================================================================ */
+IQE.Explain = {
+  build(m, R) {
+    const out = [];
+    const pH = R.final.pH, pA = R.final.pA, pD = R.final.pD;
+    const fav = pH >= pA && pH >= pD ? m.home : pA >= pD ? m.away : null;
+    const favP = fav === m.home ? pH : fav === m.away ? pA : pD;
+    /* kalimat pembuka: siapa yang difavoritkan & seberapa besar */
+    out.push(fav
+      ? '<b>' + U.esc(fav) + '</b> difavoritkan sebesar <b>' + U.pct(favP) + '</b>' + (fav === m.home ? ' (keunggulan tuan rumah diperhitungkan)' : ' (menang di kandang lawan)') + ' — hasil seri ' + U.pct(pD) + '.'
+      : 'Model melihat laga berpotensi ketat — probabilitas seri <b>' + U.pct(pD) + '</b> adalah yang tertinggi.');
+    /* faktor #1 s.d. #N: selalu dengan angka pendukung */
+    R.factors.slice(0, 5).forEach((f, i) => {
+      const who = f.side === 'h' ? m.home : m.away;
+      out.push((i + 1) + '. <b>' + U.esc(f.label) + '</b> — ' + U.esc(f.detail) + (f.side ? ', condong pada <b>' + U.esc(who) + '</b> (+' + Math.abs(f.points).toFixed(1) + ' poin probabilitas).' : '.'));
+    });
+    /* xG comparison — indikator kualitas peluang */
+    if (R.stats.h && R.stats.a) {
+      out.push('Estimasi xG (gol harapan, berbobot waktu & sadar-venue): <b>' + U.esc(m.home) + ' ' + R.lambdas.lh.toFixed(2) + '</b> vs <b>' + U.esc(m.away) + ' ' + R.lambdas.la.toFixed(2) + '</b>' +
+        (R.marketTotal ? ' — total dikalibrasi ke lingkungan pasar ' + R.marketTotal.toFixed(2) + ' gol' : '') + '.');
+    }
+    /* kesepakatan sumber */
+    out.push('Kesepakatan antar model (IQ lanjutan, pasar, engine lama, rating): <b>' + R.agreement + '/100</b>' +
+      (R.agreement >= 75 ? ' — sumber saling menguatkan.' : R.agreement >= 55 ? ' — cukup selaras, deviasi wajar.' : ' — sumber berbeda pendapat, perlakukan prediksi ini dengan hati-hati.'));
+    /* batasan data — jujur, tanpa keyakinan palsu */
+    const lim = [];
+    if (R.quality.histDepthH < 6 || R.quality.histDepthA < 6) lim.push('riwayat musim terbatas');
+    if (!R.cons || !R.cons.live) lim.push('odds pasar belum ter-cover live');
+    if (!R.players.loaded) lim.push('data roster pemain belum tersedia');
+    if (lim.length) out.push('Keterbatasan data: ' + lim.join(', ') + ' — confidence diturunkan otomatis (' + R.confidence + '/100, keandalan data ' + R.reliability + '/100).');
+    return out;
+  },
+
+  /* analisis kelemahan per tim: 3 indikator radar terendah dgn angka */
+  weaknesses(m, R) {
+    const dims = [['Attack', 'Serangan'], ['Defense', 'Pertahanan'], ['Momentum', 'Momentum'], ['Consistency', 'Konsistensi'], ['Venue', 'Kekuatan venue'], ['Freshness', 'Kesegaran']];
+    const weak = side => {
+      const vals = side === 'h' ? R.radar.h : R.radar.a;
+      const name = side === 'h' ? m.home : m.away;
+      return dims.map((d, i) => ({ dim: d[1], v: Math.round(vals[i] * 100) }))
+        .sort((x, y) => x.v - y.v).slice(0, 3)
+        .map(x => ({ name, dim: x.dim, v: x.v, note: x.dim + ' ' + x.v + '/100 — termasuk indikator terlemah ' + U.esc(name) + ' pada laga ini' }));
+    };
+    return { h: weak('h'), a: weak('a') };
+  },
+};
+
+
+/* ================================================================
+   IQE.Cache — CACHE SYSTEM (point 13)
+   TTL per laga + invalidasi otomatis saat data sumber diperbarui
+   (epoch naik setiap Sources.emit). Kunci termasuk status simulasi.
+   ================================================================ */
+IQE.Cache = {
+  _m: new Map(),
+  TTL: 10 * 60e3,
+  key(matchId, sim) {
+    const sk = sim ? ('sim:' + (sim.absentH || []).join(',') + '|' + (sim.absentA || []).join(',')) : 'base';
+    return matchId + '@' + IQE.Index.epoch() + '@' + sk;
+  },
+  get(matchId, sim) {
+    const k = this.key(matchId, sim);
+    const hit = this._m.get(k);
+    if (!hit) return null;
+    if (Date.now() - hit.at > this.TTL) { this._m.delete(k); return null; }
+    return hit.report;
+  },
+  set(matchId, sim, report) {
+    if (this._m.size > 200) this._m.clear();
+    this._m.set(this.key(matchId, sim), { at: Date.now(), report });
+  },
+};
+
+/* ================================================================
+   IQE.analyze — ORCHESTRATOR (prediction service layer, point 13)
+   Mengubah data mentah (riwayat musim, klasemen, odds, roster) menjadi
+   satu laporan analisis lengkap: probabilitas, estimasi gol, performa
+   kedua tim, faktor utama, confidence, reliability, penjelasan AI.
+   Async: bagian roster dimuat terpisah (ensurePlayers) agar analisis inti
+   tidak menunggu jaringan — laporan diperbarui saat roster tiba.
+   ================================================================ */
+IQE.analyze = function (matchOrId, opts) {
+  try {
+    const m = typeof matchOrId === 'string' ? Sources.matchById(matchOrId) : matchOrId;
+    if (!m) return null;
+    const sim = (opts && opts.sim) || null;
+    const cached = IQE.Cache.get(m.id, sim);
+    if (cached) return cached;
+
+    /* ---- data processing layer ---- */
+    const histH = IQE.Index.for(m.home, 22), histA = IQE.Index.for(m.away, 22);
+    const base = IQE.Index.leagueBase(m.home);
+    const cons = Sources.consensusFor(m);
+    const quality = IQE.Quality.assess(m, histH, histA, cons);
+    const { h: metaH, a: metaA } = Sources.matchTeamsMeta(m);
+
+    /* ---- modul-modul analisis ---- */
+    const statsH = IQE.Stats.profile(histH, base), statsA = IQE.Stats.profile(histA, base);
+    const formH = IQE.Form.analyze(histH), formA = IQE.Form.analyze(histA);
+    const vH = IQE.Venue.homeProfile(histH), vA = IQE.Venue.awayProfile(histA);
+    const fatigueH = IQE.Fatigue.compute(histH, m.start), fatigueA = IQE.Fatigue.compute(histA, m.start);
+    const context = IQE.Context.compute(m, metaH, metaA, histH, histA);
+    const tactics = IQE.Tactics.matchup(m, statsH, statsA, formH, formA, vH, vA);
+    tactics.profileH = IQE.Tactics.profile(m.home, statsH, formH, vH, true);
+    tactics.profileA = IQE.Tactics.profile(m.away, statsA, formA, vA, false);
+
+    /* ---- player impact (simulasi absensi bila roster siap) ---- */
+    const players = IQE.Players.stateFor(m);
+    let simAdj = null;
+    if (sim && players.h.roster && players.a.roster) {
+      simAdj = {
+        h: IQE.Players.impactFor(sim.absentH, players.h.roster, players.h.keyPlayers),
+        a: IQE.Players.impactFor(sim.absentA, players.a.roster, players.a.keyPlayers),
+      };
+    }
+
+    /* ---- estimasi lambda laga (venue + momentum + fatigue + absensi) ---- */
+    const lamb = IQE.Stats.lambdas(m, histH, histA, base, {
+      momentumDiff: formH.momentum - formA.momentum,
+      fatigueDiff: fatigueH.score - fatigueA.score,
+      attackAdjH: simAdj ? simAdj.h.attackAdj : 0,
+      attackAdjA: simAdj ? simAdj.a.attackAdj : 0,
+    });
+
+    /* ---- ensemble multi-sumber + bobot dinamis ---- */
+    const ens = IQE.Model.compute(m, { lh: lamb.lh, la: lamb.la, quality, cons });
+    const w = IQE.Model.weights(quality, !!(players.h.roster && players.a.roster), !!(cons && cons.live), histH.length >= 6 && histA.length >= 6);
+    const S = {
+      models: ens.models, base: ens.base, agreement: ens.agreement, w,
+      formH, formA, vH, vA, fatigueH, fatigueA, context, tactics, simAdj,
+    };
+    const tilts = IQE.Model.tilts(m, S);
+    const final = IQE.Model.apply(ens.base, tilts);
+    const marketTotal = IQE.Fusion.marketTotal(Sources.oddsFor(m.id));
+
+    /* ---- confidence & reliability (mengecil bila data kurang) ---- */
+    const marginClarity = (Math.max(final.pH, final.pD, final.pA) - 0.33) / 0.67;
+    const confPenalty = simAdj ? (simAdj.h.confPenalty + simAdj.a.confPenalty) : 0;
+    const confidence = U.clamp(Math.round(30 + 0.33 * quality.score + 0.37 * ens.agreement + 14 * U.clamp(marginClarity, 0, 1) - confPenalty), 5, 97);
+    const newest = Math.max(histH[0] ? histH[0].t || 0 : 0, histA[0] ? histA[0].t || 0 : 0);
+    const ageD = newest ? (Date.now() - newest) / 864e5 : 99;
+    const freshness = ageD <= 3 ? 100 : ageD <= 7 ? 85 : ageD <= 14 ? 65 : 35;
+    const reliability = U.clamp(Math.round(0.55 * quality.score + 0.25 * Math.min(100, quality.sources.length * 30) + 0.20 * freshness), 5, 97);
+
+    /* ---- radar 6 dimensi (untuk Strength Radar) ---- */
+    const radar = {
+      h: [
+        U.clamp(statsH.attackIndex / 100, 0.05, 1), U.clamp(statsH.defenseIndex / 100, 0.05, 1),
+        U.clamp(formH.momentum / 100, 0.05, 1), U.clamp(formH.consistency / 100, 0.05, 1),
+        U.clamp((vH.n >= 3 ? vH.ppg : statsH.ppg10 || 1) / 3, 0.05, 1),
+        U.clamp(fatigueH.score / 100, 0.05, 1),
+      ],
+      a: [
+        U.clamp(statsA.attackIndex / 100, 0.05, 1), U.clamp(statsA.defenseIndex / 100, 0.05, 1),
+        U.clamp(formA.momentum / 100, 0.05, 1), U.clamp(formA.consistency / 100, 0.05, 1),
+        U.clamp((vA.n >= 3 ? vA.ppg : statsA.ppg10 || 1) / 3, 0.05, 1),
+        U.clamp(fatigueA.score / 100, 0.05, 1),
+      ],
+    };
+
+    const report = {
+      ok: true, version: IQE.VERSION, generatedAt: new Date().toISOString(),
+      matchId: m.id, m, base,
+      history: { h: histH.slice(0, 10), a: histA.slice(0, 10) },
+      stats: { h: statsH, a: statsA }, form: { h: formH, a: formA },
+      venue: { h: vH, a: vA, resilienceA: IQE.Venue.resilience(histA), dominanceH: IQE.Venue.dominance(histH) },
+      fatigue: { h: fatigueH, a: fatigueA }, context, tactics,
+      players, sim: sim || null, simAdj,
+      lambdas: { lh: lamb.lh, la: lamb.la }, marketTotal,
+      models: ens.models, fusionBase: ens.base, weights: w, tilts,
+      final, confidence, reliability, agreement: ens.agreement,
+      quality, cons, radar,
+    };
+    /* faktor terbesar (Key Factors) — gabungan tilt + xG edge */
+    report.factors = IQE.factorsOf(m, report);
+    report.explain = IQE.Explain.build(m, report);
+    report.weaknesses = IQE.Explain.weaknesses(m, report);
+    IQE.Cache.set(m.id, sim, report);
+    return report;
+  } catch (e) {
+    console.warn('[IQE] analyze gagal:', e && e.message);
+    return null;
+  }
+};
+
+/* Key Factors terbesar: tilt per faktor + edge xG & venue, terurut dampak */
+IQE.factorsOf = function (m, R) {
+  const out = [];
+  const add = (label, side, points, detail) => out.push({ label, side, points: Math.abs(points), detail });
+  R.tilts.forEach(t => add(
+    ({ advanced: 'Statistik Lanjutan (xG)', player: 'Kondisi Pemain', recent: 'Performa Terkini', venue: 'Kandang/Tandang', tactical: 'Pertemuan Taktik', fatigue: 'Jadwal & Kesegaran', external: 'Faktor Konteks' })[t.factor] || t.factor,
+    t.side, t.points, t.detail));
+  /* edge xG eksplisit */
+  const dxg = R.lambdas.lh - R.lambdas.la;
+  if (Math.abs(dxg) >= 0.25) add('Estimasi xG', dxg > 0 ? 'h' : 'a', Math.abs(dxg) * 4,
+    'xG ' + R.lambdas.lh.toFixed(2) + ' vs ' + R.lambdas.la.toFixed(2) + ' (selisih ' + Math.abs(dxg).toFixed(2) + ' gol harapan)');
+  return out.sort((x, y) => y.points - x.points).slice(0, 7);
+};
+
+/* ================================================================
+   IQE.quickScore — IQ Score ringan utk badge di halaman Prediksi.
+   Cepat (tanpa AIE/roster): poin-per-laga berbobot waktu + lean pasar.
+   ================================================================ */
+IQE._qsCache = new Map();
+IQE.quickScore = function (m) {
+  try {
+    const k = m.id + '@' + IQE.Index.epoch();
+    const hit = IQE._qsCache.get(k);
+    if (hit && Date.now() - hit.at < 5 * 60e3) return hit.v;
+    const histH = IQE.Index.for(m.home, 10), histA = IQE.Index.for(m.away, 10);
+    const ppg = h => h.length ? IQE.wAvg(h.map(e => e.gf > e.ga ? 3 : e.gf === e.ga ? 1 : 0)) : null;
+    const a = ppg(histH), b = ppg(histA);
+    let pH = 0.5, from = 'rating';
+    if (a != null && b != null) {
+      pH = U.clamp(0.5 + (a - b) / 6, 0.15, 0.85); from = 'form berbobot';
+    }
+    const cons = Sources.consensusFor(m);
+    const dev = IQE.Fusion.devig(cons);
+    if (dev) { pH = 0.6 * pH + 0.4 * dev.pH; from += '+pasar'; }
+    const v = { score: Math.round(U.clamp(pH, 0.05, 0.95) * 100), from, nH: histH.length, nA: histA.length };
+    if (IQE._qsCache.size > 300) IQE._qsCache.clear();
+    IQE._qsCache.set(k, { at: Date.now(), v });
+    return v;
+  } catch (e) { return { score: null, from: '?', nH: 0, nA: 0 }; }
+};
+
+
+/* ================================================================
+   IQE.Hooks — INTEGRASI UI (additive-only, point 12)
+   Semua penyuntikan dilakukan SETELAH render aplikasi asli selesai:
+   - halaman detail laga: tab baru "IQ Engine" + panel analisis mendalam
+   - halaman Prediksi AI: lencana skor IQ pada tiap kartu rekomendasi
+   - lencana IQ bisa diklik -> langsung membuka tab IQ laga tsb
+   Tidak ada fungsi lama yang di-replace: hanya dibungkus (wrapper) dan
+   hasil aslinya selalu dijalankan lebih dulu.
+   ================================================================ */
+IQE.Hooks = {
+  installed: false,
+
+  install() {
+    if (this.installed) return;
+    this.installed = true;
+    try {
+      /* 1. epoch: naikkan penanda data-baru setiap Sources memancarkan
+         perubahan (pembungkus emit — perilaku asli tetap dijalankan) */
+      const origEmit = Sources.emit.bind(Sources);
+      Sources.emit = function () { Sources._iqEpoch = (Sources._iqEpoch || 0) + 1; return origEmit(); };
+      /* 2. Router.handle: jalankan rute asli, lalu suntikkan modul IQ */
+      const origHandle = Router.handle.bind(Router);
+      Router.handle = function () {
+        return Promise.resolve(origHandle()).then(() => {
+          try { IQE.Hooks.afterRoute(); } catch (e) { /* layer IQ tidak boleh mengganggu app */ }
+        });
+      };
+      /* 3. Views.pdCompute: setelah kartu prediksi dirender, tambah lencana IQ */
+      if (window.Views && Views.pdCompute) {
+        const origPd = Views.pdCompute.bind(Views);
+        Views.pdCompute = function () {
+          const r = origPd();
+          setTimeout(() => { try { IQE.UIx.pdBadges(); } catch (e) { /* diam */ } }, 60);
+          return r;
+        };
+      }
+      /* 4. rute awal (mis. dibuka langsung ke #/match/xxx?tab=iq) */
+      setTimeout(() => { try { IQE.Hooks.afterRoute(); } catch (e) { /* diam */ } }, 400);
+      /* 5. data tiba belakangan (stage/odds) -> segarkan panel IQ bila terbuka */
+      Sources.on(() => {
+        try {
+          if (String(Router.current || '').startsWith('/match/') && IQE.UIx._panelOpen) {
+            IQE.UIx.refreshOpenPanel();
+          }
+        } catch (e) { /* diam */ }
+      });
+      console.info('[IQE] Intelligence Layer v' + IQE.VERSION + ' aktif — modul: Index, Stats, Form, Venue, Fatigue, Context, Tactics, Players, Quality, Fusion, Model, Explain');
+    } catch (e) {
+      console.warn('[IQE] install gagal (layer IQ nonaktif):', e && e.message);
+    }
+  },
+
+  /* dipanggil setelah setiap render rute asli */
+  afterRoute() {
+    const cur = String(Router.current || '');
+    if (cur.startsWith('/match/')) {
+      const m = Sources.matchById(decodeURIComponent((Router.params && Router.params.id) || ''));
+      if (m) IQE.UIx.injectMatchTab(m);
+    } else {
+      IQE.UIx._panelOpen = false;
+      IQE.UIx._panelEl = null;
+    }
+  },
+};
+
+/* ================================================================
+   IQE.UIx — KOMPONEN UI LAYER IQ (memakai komponen & desain lama:
+   .card, .kpi, .badge, .prob-bar, .tbl, gauge/radar/legend Charts, dst.)
+   ================================================================ */
+IQE.UIx = {
+  _panelOpen: false,
+  _panelEl: null,
+  _panelMatchId: null,
+  _mtabPersist: null,            // ingat tab terakhir yang dilihat user
+  _simMap: new Map(),            // matchId -> {absentH:[], absentA:[]}
+  _ensuring: new Set(),          // matchId yang SEDANG memuat roster (in-flight)
+  _ensuredAt: new Map(),         // matchId -> waktu percobaan terakhir (cooldown retry)
+
+  /* ---------- tab IQ pada halaman detail laga ---------- */
+  injectMatchTab(m) {
+    const page = document.getElementById('page');
+    if (!page) return;
+    const tabs = page.querySelector('.tabs');
+    if (!tabs || document.getElementById('mt-iq')) return;   // sudah ada
+    const tab = U.el('div', { class: 'tab', 'data-t': 'iq', role: 'button' });
+    tab.innerHTML = UI.icon('brain', 15) + ' IQ Engine';
+    tabs.appendChild(tab);
+    const panel = U.el('div', { id: 'mt-iq', style: 'display:none' });
+    const anchor = document.getElementById('mt-espn');
+    if (anchor) anchor.after(panel); else page.appendChild(panel);
+
+    const openIQ = () => {
+      U.$$('.tabs .tab', page).forEach(x => x.classList.toggle('on', x === tab));
+      ['analisis', 'pasar', 'odds', 'h2h', 'espn'].forEach(k => {
+        const el = document.getElementById('mt-' + k); if (el) el.style.display = 'none';
+      });
+      panel.style.display = 'block';
+      IQE.UIx._mtabPersist = 'iq';
+      IQE.UIx._panelOpen = true;
+      IQE.UIx._panelEl = panel;
+      IQE.UIx._panelMatchId = m.id;
+      IQE.UIx.renderPanel(panel, m);
+    };
+    tab.addEventListener('click', openIQ);
+    /* tab asli diklik -> tutup panel IQ, ingat pilihan user */
+    U.$$('.tabs .tab[data-t]:not([data-t="iq"])', page).forEach(t => t.addEventListener('click', () => {
+      panel.style.display = 'none';
+      IQE.UIx._mtabPersist = t.dataset.t;
+      IQE.UIx._panelOpen = false;
+    }));
+    /* buka otomatis bila link datang dgn ?tab=iq atau user kembali dr tab IQ */
+    const wantIQ = (Router.params && Router.params.query && Router.params.query.tab) === 'iq';
+    if (wantIQ || this._mtabPersist === 'iq') openIQ();
+  },
+
+  refreshOpenPanel() {
+    const el = this._panelEl, m = el && this._panelMatchId ? Sources.matchById(this._panelMatchId) : null;
+    if (el && el.isConnected && m && this._panelOpen) this.renderPanel(el, m);
+  },
+
+  /* ---------- render panel utama ---------- */
+  renderPanel(panel, m) {
+    try {
+      const sim = this._simMap.get(m.id) || null;
+      const R = IQE.analyze(m, { sim });
+      if (!R) {
+        panel.innerHTML = UI.empty('brain', 'Analisis IQ belum dapat dihitung', 'Data riwayat & klasemen untuk kedua tim belum termuat. Buka kembali tab ini setelah data selesai dimuat.');
+        return;
+      }
+      panel.innerHTML = this.template(R, m);
+      this.bindPanel(panel, m, R);
+      /* roster pemain dimuat belakangan -> render ulang panel bila masih terbuka.
+         Retry berjangka waktu: percobaan pertama bisa gagal karena klasemen
+         ESPN belum termuat — coba lagi setelah cooldown (45 dtk), bukan blokir permanen */
+      if (!R.players.loaded) {
+        const mid = m.id;
+        const last = this._ensuredAt.get(mid) || 0;
+        if (!this._ensuring.has(mid) && Date.now() - last > 45000) {
+          this._ensuring.add(mid);
+          this._ensuredAt.set(mid, Date.now());
+          IQE.Players.ensurePlayers(m).catch(() => {}).finally(() => {
+            this._ensuring.delete(mid);
+            if (this._panelOpen && this._panelEl && this._panelEl.isConnected && this._panelMatchId === mid) {
+              this.renderPanel(this._panelEl, m);
+            }
+          });
+        }
+      }
+    } catch (e) {
+      panel.innerHTML = UI.empty('brain', 'Analisis IQ gagal dihitung', U.esc(e && e.message || 'kesalahan internal'));
+    }
+  },
+
+  /* ---------- lencana IQ pada halaman Prediksi ---------- */
+  pdBadges() {
+    const box = document.getElementById('pd-list');
+    if (!box) return;
+    U.$$('.match-row', box).forEach(row => {
+      if (row.querySelector('.iq-badge')) return;
+      const teamsDiv = row.querySelector('.teams');
+      const oc = (teamsDiv && teamsDiv.getAttribute('onclick')) || '';
+      const mm = oc.match(/match\/([^'")]+)/);
+      if (!mm) return;
+      const m = Sources.matchById(decodeURIComponent(mm[1]));
+      if (!m) return;
+      const q = IQE.quickScore(m);
+      if (q.score == null) return;
+      const cls = q.score >= 60 ? 'green' : q.score >= 50 ? 'blue' : 'gray';
+      const metaRow = row.querySelector('.meta.tiny');
+      if (!metaRow) return;
+      const b = U.el('span', {
+        class: 'badge ' + cls + ' iq-badge',
+        style: 'margin-left:4px;cursor:pointer',
+        title: 'Skor IQ Engine: indeks keunggulan tuan rumah (form musim berbobot' + (q.from.includes('pasar') ? ' + lean pasar' : '') + '; riwayat ' + q.nH + '/' + q.nA + ' laga). Klik untuk analisis mendalam.',
+      }, 'IQ ' + q.score);
+      b.addEventListener('click', e => {
+        e.stopPropagation();
+        Router.go('match/' + encodeURIComponent(m.id) + '?tab=iq');
+      });
+      metaRow.appendChild(b);
+    });
+    /* strip informasi ringkas di atas daftar */
+    if (!document.getElementById('pd-iq-strip')) {
+      const list = document.getElementById('pd-list');
+      if (list) {
+        const badges = U.$$('.iq-badge', list);
+        const n = badges.length;
+        const avg = n ? Math.round(badges.map(b => parseInt(b.textContent.replace(/\D/g, '')) || 0).reduce((s, v) => s + v, 0) / n) : null;
+        const strip = U.el('div', {
+          class: 'card', id: 'pd-iq-strip',
+          style: 'margin-top:14px;padding:11px 14px;display:flex;gap:10px;align-items:center;flex-wrap:wrap',
+        }, UI.icon('brain', 16) + '<b style="font-size:12.5px">IQ Engine aktif</b>' +
+          (avg != null ? '<span class="tiny muted">rata-rata skor IQ rekomendasi: <b>' + avg + '</b> • ' + n + ' laga dianalisis</span>' : '<span class="tiny muted">lapisan analisis lanjutan: xG berbobot waktu, momentum, venue, fatigue & fusi pasar</span>') +
+          '<span class="tiny muted" style="margin-left:auto">klik lencana <span class="badge green">IQ</span> pada kartu untuk analisis mendalam</span>');
+        list.parentNode.insertBefore(strip, list);
+      }
+    }
+  },
+};
+
+
+/* ================================================================
+   IQE.UIx.template — PANEL ANALISIS IQ ENGINE (point 12 & 15)
+   Susunan panel (semua memakai komponen & bahasa desain website lama):
+   1. Ringkasan IQ: Probability Distribution + estimasi gol + confidence
+   2. Strength Radar (6 dimensi, kedua tim)
+   3. Confidence Meter & Reliability + bobot dinamis yang dipakai
+   4. Team Comparison (xG/xGA/xPTS/strength index/form multi-periode/venue)
+   5. Key Factors — faktor terbesar terperingkat
+   6. Weakness Analysis per tim
+   7. Tactical Analysis: profil gaya + matchup + narasi
+   8. Fatigue & Match Context
+   9. Player Impact + simulator absensi
+   10. Data Fusion & Data Quality Control
+   11. Explainable AI — penjelasan bernomor
+   ================================================================ */
+
+IQE.UIx.template = function (R, m) {
+  const S = R.stats.h, T = R.stats.a;
+  const cH = '#22c55e', cA = '#38bdf8', cG = '#f5b544';
+  const p = R.final;
+  const fav = p.pH >= p.pA ? m.home : m.away;
+  const favP = Math.max(p.pH, p.pA);
+
+  /* ---------- 1. Ringkasan IQ ---------- */
+  const mkt = R.models.find(x => x.id === 'mkt');
+  const row = (label, val, sub) => `<div style="display:flex;justify-content:space-between;gap:10px;padding:6px 9px;background:var(--accent-soft);border-radius:8px" class="tiny">
+      <span>${label}</span><b style="color:var(--accent);white-space:nowrap">${val}${sub ? ' <span class="muted" style="font-weight:400">' + sub + '</span>' : ''}</b></div>`;
+  const summary = `
+    <div class="card" style="margin-bottom:16px">
+      <div class="card-title">${UI.icon('brain', 18)} ${IQE.LAYER}
+        <span class="badge blue" style="margin-left:6px">v${IQE.VERSION}</span>
+        <span class="badge ${R.quality.score >= 70 ? 'green' : R.quality.score >= 45 ? 'gold' : 'gray'}" style="margin-left:4px">Kualitas Data ${R.quality.score}/100</span>
+        <span class="badge ${R.agreement >= 70 ? 'green' : 'gray'}" style="margin-left:4px">Kesepakatan Model ${R.agreement}/100</span>
+        <span class="badge gray" style="margin-left:4px">${R.quality.sources.length || 1} sumber data</span>
+      </div>
+      <p class="tiny muted" style="margin:0 0 10px">Favorit model: <b style="color:var(--accent)">${U.esc(fav)}</b> ${U.pct(favP)} • seri ${U.pct(p.pD)} — estimasi gol (xG): <b>${U.esc(m.home)} ${R.lambdas.lh.toFixed(2)}</b> vs <b>${U.esc(m.away)} ${R.lambdas.la.toFixed(2)}</b>${R.marketTotal ? ' • lingkungan total pasar: ' + R.marketTotal.toFixed(2) + ' gol' : ''}</p>
+      <div class="prob-bar">
+        <div class="seg h" style="flex:${p.pH}">${U.pct(p.pH, 0)}</div>
+        <div class="seg d" style="flex:${p.pD}">${U.pct(p.pD, 0)}</div>
+        <div class="seg a" style="flex:${p.pA}">${U.pct(p.pA, 0)}</div>
+      </div>
+      ${Charts.legend([{ label: m.home, color: cH }, { label: 'Seri', color: cG }, { label: m.away, color: cA }])}
+      ${R.sim ? `<p class="tiny" style="margin:8px 0 0;color:var(--gold)">${UI.icon('bell', 13)} Mode simulasi absensi aktif — probabilitas di atas sudah memperhitungkan dampak pemain yang dipilih.</p>` : ''}
+      <div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(150px,1fr));gap:8px;margin-top:12px">
+        ${row('Model IQ lanjutan', U.pct((R.models.find(x => x.id === 'iql') || {}).pH || 0, 0), 'kandang')}
+        ${row('Konsensus pasar', mkt ? U.pct(mkt.pH, 0) : '—', mkt ? 'de-vig' : 'tak ada odds')}
+        ${row('Engine lama (AIE)', U.pct((R.models.find(x => x.id === 'aie') || {}).pH || 0, 0), 'dipertahankan')}
+        ${row('Net tilt faktor', (R.final.netTilt >= 0 ? '+' : '') + R.final.netTilt + ' pt', '→ kandang')}
+      </div>
+    </div>`;
+
+  /* ---------- 2-3. Radar + meter ---------- */
+  const radarCard = `
+    <div class="card">
+      <div class="card-title">${UI.icon('chart', 18)} Strength Radar — 6 Dimensi</div>
+      ${Charts.radar({
+        series: [{ values: R.radar.h, color: cH }, { values: R.radar.a, color: cA }],
+        labels: ['Serangan', 'Pertahanan', 'Momentum', 'Konsistensi', 'Venue', 'Kesegaran'], size: 260,
+      })}
+      ${Charts.legend([{ label: m.home, color: cH }, { label: m.away, color: cA }])}
+      <p class="tiny muted">Skor 0-100 relatif liga; dimensi Venue = poin/laga di venue laga ini (kandang utk ${U.esc(m.home)}, tandang utk ${U.esc(m.away)}).</p>
+    </div>`;
+  const meterCard = `
+    <div>
+      <div class="card" style="margin-bottom:14px">
+        <div class="card-title">${UI.icon('accuracy', 18)} Confidence Meter & Reliability</div>
+        <div style="display:flex;gap:6px;flex-wrap:wrap">
+          <div style="flex:1;min-width:150px">${Charts.gauge({ value: R.confidence, label: 'Confidence', sub: U.confLabel(R.confidence).label })}</div>
+          <div style="flex:1;min-width:150px">${Charts.gauge({ value: R.reliability, label: 'Reliability Data', sub: R.quality.sources.length + ' sumber' })}</div>
+        </div>
+        <p class="tiny muted" style="text-align:center">Confidence mengikuti kualitas data, kesepakatan antar model & kejelasan margin — <b>tidak pernah lebih tinggi dari data yang mendasarinya</b>.</p>
+      </div>
+      <div class="card">
+        <div class="card-title">${UI.icon('gear', 18)} Bobot Model Dinamis (otomatis sesuai kualitas data)</div>
+        ${Object.entries({
+          'Statistik Lanjutan': R.weights.advanced, 'Kondisi Pemain': R.weights.player,
+          'Performa Terkini': R.weights.recent, 'Kandang/Tandang': R.weights.venue,
+          'Pertemuan Taktik': R.weights.tactical, 'Jadwal & Kesegaran': R.weights.fatigue, 'Faktor Konteks': R.weights.external,
+        }).map(([k, v]) => `
+          <div style="display:flex;align-items:center;gap:8px;margin:7px 0">
+            <span class="tiny" style="width:120px;flex:none">${k}</span>
+            <div style="flex:1;height:7px;border-radius:4px;background:var(--stroke);overflow:hidden">
+              <div style="width:${Math.min(100, v * 2)}%;height:100%;background:var(--accent);border-radius:4px"></div>
+            </div>
+            <b class="tiny mono" style="width:38px;text-align:right">${v}%</b>
+          </div>`).join('')}
+        <p class="tiny muted" style="margin-top:6px">Bobot dasar 30/20/15/15/10/5/5 — otomatis diturunkan bila data faktor tersebut tidak tersedia lalu dinormalisasi ulang.</p>
+      </div>
+    </div>`;
+
+  /* ---------- 4. Team Comparison ---------- */
+  const cmpRows = [
+    ['xG per laga (estimasi terkalibrasi)', S.xg, T.xg, 2, true],
+    ['xGA per laga (gol harapan kebobolan)', S.xga, T.xga, 2, false],
+    ['xPTS vs rata-rata liga', S.xpts, T.xpts, 2, true],
+    ['Attack Strength Index (0-100)', S.attackIndex, T.attackIndex, 0, true],
+    ['Defense Strength Index (0-100)', S.defenseIndex, T.defenseIndex, 0, true],
+    ['Goal Conversion Quality (finishing)', S.conversion, T.conversion, 2, true],
+    ['Chance Creation Quality (0-100)', S.creation, T.creation, 0, true],
+    ['Defensive Stability Score (0-100)', S.stability, T.stability, 0, true],
+    ['Momentum Score (0-100)', R.form.h.momentum, R.form.a.momentum, 0, true],
+    ['Performance Trend (slope, 0-100)', R.form.h.perfTrend, R.form.a.perfTrend, 0, true],
+    ['Consistency Score (0-100)', R.form.h.consistency, R.form.a.consistency, 0, true],
+    ['Attack Trend (0-100)', R.form.h.attackTrend, R.form.a.attackTrend, 0, true],
+    ['Defensive Trend (0-100)', R.form.h.defenseTrend, R.form.a.defenseTrend, 0, true],
+    ['Form 5 laga (ppg berbobot)', S.ppg5, T.ppg5, 2, true],
+    ['Form 10 laga (ppg berbobot)', S.ppg10, T.ppg10, 2, true],
+    ['Form 20 laga (ppg berbobot)', S.ppg20, T.ppg20, 2, true],
+    ['Clean sheet rate (10 laga)', S.csRate != null ? Math.round(S.csRate * 100) + '%' : null, T.csRate != null ? Math.round(T.csRate * 100) + '%' : null, null, true],
+    ['BTTS rate (10 laga)', S.bttsRate != null ? Math.round(S.bttsRate * 100) + '%' : null, T.bttsRate != null ? Math.round(T.bttsRate * 100) + '%' : null, null, null],
+    ['Over 2.5 rate (10 laga)', S.over25Rate != null ? Math.round(S.over25Rate * 100) + '%' : null, T.over25Rate != null ? Math.round(T.over25Rate * 100) + '%' : null, null, null],
+  ];
+  const win = (r) => {
+    if (r[3] == null || r[1] == null || r[2] == null) return 0;
+    return r[4] === false ? (r[1] < r[2] ? 1 : r[2] < r[1] ? 2 : 0) : (r[1] > r[2] ? 1 : r[2] > r[1] ? 2 : 0);
+  };
+  const comparison = `
+    <div class="card" style="margin-top:16px">
+      <div class="card-title">${UI.icon('compare', 18)} Team Comparison — Advanced Team Performance</div>
+      <p class="tiny muted" style="margin:0 0 10px">Riwayat musim berbobot waktu (laga terbaru bobot besar), lawan-disesuaikan, baseline liga ${R.base.toFixed(2)} gol/tim/laga. Multi-periode: 5 / 10 / 20 laga.</p>
+      <div class="tbl-wrap"><table class="tbl">
+        <thead><tr><th>Indikator</th><th>${U.esc(m.home)}</th><th>${U.esc(m.away)}</th></tr></thead>
+        <tbody>${cmpRows.map(r => {
+          const w = win(r);
+          return `<tr>
+            <td>${r[0]}</td>
+            <td ${w === 1 ? 'style="color:var(--accent);font-weight:800"' : ''}>${r[1] == null ? '<span class="muted">—</span>' : (r[3] != null ? (+r[1]).toFixed(r[3]) : r[1])}</td>
+            <td ${w === 2 ? 'style="color:var(--accent2);font-weight:800"' : ''}>${r[2] == null ? '<span class="muted">—</span>' : (r[3] != null ? (+r[2]).toFixed(r[3]) : r[2])}</td>
+          </tr>`;
+        }).join('')}</tbody>
+      </table></div>
+      <div class="tiny muted" style="margin-top:8px">Keterangan: <b>xG/xGA/xPTS</b> estimasi terkalibrasi (model + pasar) — sumber aktif belum menyediakan data tembakan per laga; dipakai sebagai indikator pembanding kualitas peluang. Nilai berwarna = lebih unggul.</div>
+    </div>`;
+
+  /* ---------- 5. Key Factors ---------- */
+  const maxF = Math.max(...R.factors.map(f => f.points), 0.01);
+  const factorsCard = `
+    <div class="card" style="margin-top:16px">
+      <div class="card-title">${UI.icon('fire', 18)} Key Factors — Faktor Terbesar yang Memengaruhi Hasil</div>
+      ${R.factors.length ? R.factors.map((f, i) => `
+        <div style="display:flex;gap:10px;align-items:center;margin:9px 0">
+          <b class="mono" style="color:var(--accent);width:22px;flex:none">#${i + 1}</b>
+          <div style="flex:1">
+            <div class="tiny" style="font-weight:700">${f.label} ${f.side === 'h' ? '<span class="badge green" style="font-size:10px">→ ' + U.esc(U.short(m.home, 12)) + '</span>' : f.side === 'a' ? '<span class="badge blue" style="font-size:10px">→ ' + U.esc(U.short(m.away, 12)) + '</span>' : ''}</div>
+            <div class="tiny muted" style="margin-top:2px">${f.detail}</div>
+            <div style="height:6px;border-radius:4px;background:var(--stroke);overflow:hidden;margin-top:5px">
+              <div style="width:${Math.max(6, Math.round(f.points / maxF * 100))}%;height:100%;background:${f.side === 'a' ? 'var(--accent2)' : 'var(--accent)'};border-radius:4px"></div>
+            </div>
+          </div>
+          <b class="tiny mono" style="flex:none">+${f.points.toFixed(1)} pt</b>
+        </div>`).join('') : '<p class="tiny muted">Tidak ada faktor dominan — indikator kedua tim seimbang.</p>'}
+      <p class="tiny muted" style="margin-top:8px">Poin = ukuran kekuatan tiap faktor setelah bobot dinamis; total transfer ke probabilitas dibatasi maksimal ±8 poin agar tidak ada faktor tunggal yang mendominasi.</p>
+    </div>`;
+
+  /* ---------- 6. Weakness Analysis ---------- */
+  const weakCard = side => `
+    <div class="card">
+      <div class="card-title">${UI.icon('shield', 18)} Weakness Analysis — ${U.esc(side === 'h' ? m.home : m.away)}</div>
+      ${R.weaknesses[side].map(w => `
+        <div style="display:flex;gap:8px;align-items:center;padding:8px 10px;border-radius:9px;background:var(--danger-soft);margin-bottom:8px">
+          <b class="mono" style="color:var(--danger);font-size:15px">${w.v}</b>
+          <div><b class="tiny">${w.dim}</b><div class="tiny muted">skor terendah pada radar — area paling bisa dieksploitasi lawan</div></div>
+        </div>`).join('')}
+      <p class="tiny muted">Tiga indikator radar terendah (0-100, relatif liga).</p>
+    </div>`;
+
+  /* ---------- 7. Tactical ---------- */
+  const tac = R.tactics;
+  const profCard = (P, color, name) => `
+    <div style="padding:10px 12px;border-radius:10px;border:1px solid var(--stroke);background:rgba(255,255,255,.03);margin-bottom:10px">
+      <div style="display:flex;gap:8px;align-items:center;flex-wrap:wrap">
+        <b style="font-size:12.5px">${U.esc(name)}</b>
+        <span class="badge gray">${P.style}</span>
+        <span class="tiny muted" style="margin-left:auto">${P.goalEnv}</span>
+      </div>
+      <div class="tiny muted" style="margin-top:5px">${P.desc}. Indeks serang ${P.att}/100 • pertahanan ${P.def}/100 • momentum ${P.momentum == null ? '—' : P.momentum}/100.</div>
+    </div>`;
+  const tacticalCard = `
+    <div class="card">
+      <div class="card-title">${UI.icon('brain', 18)} Tactical Analysis — Kenapa Satu Tim Lebih Unggul</div>
+      ${profCard(tac.profileH, cH, m.home)}
+      ${profCard(tac.profileA, cA, m.away)}
+      ${tac.edges.length ? tac.edges.slice(0, 4).map(e => `
+        <div style="display:flex;gap:8px;align-items:center;padding:7px 10px;border-radius:8px;background:var(--accent2-soft);margin-bottom:7px">
+          <span class="badge ${e.side === 'h' ? 'green' : 'blue'}">${U.esc(U.short(e.side === 'h' ? m.home : m.away, 12))}</span>
+          <div class="tiny" style="flex:1">${e.label}: <b>${e.mine}</b> vs ${e.opp} (${e.unit})</div>
+        </div>`).join('') : '<p class="tiny muted">Indikator taktik relatif seimbang.</p>'}
+      <p class="tiny" style="margin:8px 0 0"><b>Penjelasan AI:</b> ${U.esc(tac.narrative())}</p>
+      <p class="tiny muted" style="margin-top:6px">${tac.unavailable}</p>
+    </div>`;
+
+  /* ---------- 8. Fatigue & Context ---------- */
+  const fat = R.fatigue, ctx = R.context;
+  const fatBar = (label, v) => `<div style="display:flex;align-items:center;gap:8px;margin:6px 0">
+      <span class="tiny" style="width:110px;flex:none">${label}</span>
+      <div style="flex:1;height:7px;border-radius:4px;background:var(--stroke);overflow:hidden"><div style="width:${v}%;height:100%;background:var(--accent);border-radius:4px"></div></div>
+      <b class="tiny mono" style="width:30px;text-align:right">${v}</b></div>`;
+  const fatigueCtxCard = `
+    <div class="card">
+      <div class="card-title">${UI.icon('clock', 18)} Fatigue Analysis & Match Context</div>
+      <div class="grid g2">
+        <div>
+          <b class="tiny">Kesegaran (skor 0-100, tinggi = segar)</b>
+          ${fatBar(U.short(m.home, 14), fat.h.score)}
+          ${fatBar(U.short(m.away, 14), fat.a.score)}
+          <div class="tiny muted" style="margin-top:6px">Laga 14 hari: <b>${fat.h.m14}</b> vs <b>${fat.a.m14}</b> • 28 hari: ${fat.h.m28} vs ${fat.a.m28} • istirahat ${fat.h.restDays == null ? '?' : fat.h.restDays} vs ${fat.a.restDays == null ? '?' : fat.a.restDays} hari</div>
+        </div>
+        <div>
+          <b class="tiny">Konteks klasemen & motivasi</b>
+          <div class="tiny muted" style="margin-top:5px">${U.esc(m.home)}: ${ctx.h.tag}${ctx.h.pos ? ' (posisi ' + ctx.h.pos + ')' : ''} • motivasi ${ctx.h.motivation}/100</div>
+          <div class="tiny muted">${U.esc(m.away)}: ${ctx.a.tag}${ctx.a.pos ? ' (posisi ' + ctx.a.pos + ')' : ''} • motivasi ${ctx.a.motivation}/100</div>
+          <div class="tiny" style="margin-top:6px">Kepentingan laga: <b>${ctx.importance}/100</b> — ${U.esc(ctx.label)}</div>
+          ${ctx.h.compsIn21d > 1 || ctx.a.compsIn21d > 1 ? '<div class="tiny muted" style="margin-top:4px">Jadwal lintas kompetisi terdeteksi: ' + Math.max(ctx.h.compsIn21d, ctx.a.compsIn21d) + ' kompetisi dalam 21 hari — faktor rotasi pemain diperhitungkan.</div>' : ''}
+        </div>
+      </div>
+    </div>`;
+
+  return `
+    <div style="padding:2px 0 18px">
+      ${summary}
+      <div class="grid g23">
+        ${radarCard}
+        ${meterCard}
+      </div>
+      ${comparison}
+      ${factorsCard}
+      <div class="grid g2" style="margin-top:16px">
+        ${weakCard('h')}
+        ${weakCard('a')}
+      </div>
+      <div class="grid g2" style="margin-top:16px">
+        ${tacticalCard}
+        ${fatigueCtxCard}
+      </div>
+      ${this.playerCard(R, m)}
+      ${this.fusionCard(R, m)}
+      ${this.explainCard(R, m)}
+    </div>`;
+};
+
+/* ---------- 9. Player Impact + simulator ---------- */
+IQE.UIx.playerCard = function (R, m) {
+  const ph = R.players.h, pa = R.players.a;
+  const mkOpts = (roster, sel, keyPlayers) => {
+    if (!roster || !roster.length) return '';
+    return `<option value="">Semua pemain tersedia</option>` + roster.map(p => {
+      const key = (keyPlayers || []).some(k => U.normName(k) === U.normName(p.name));
+      return `<option value="${U.esc(p.name)}" ${sel === p.name ? 'selected' : ''}>${p.pos || '?'} — ${U.esc(p.name)}${key ? ' ★' : ''}</option>`;
+    }).join('');
+  };
+  const simNow = R.sim || { absentH: [], absentA: [] };
+  const hasRoster = !!(ph.roster && ph.roster.length) || !!(pa.roster && pa.roster.length);
+  const simInfo = R.simAdj && (R.simAdj.h.attackAdj || R.simAdj.a.attackAdj || R.simAdj.h.confPenalty || R.simAdj.a.confPenalty)
+    ? `<div class="tiny" style="margin-top:8px;padding:8px 10px;border-radius:8px;background:var(--gold-soft)">
+         Dampak terhitung: serangan ${U.esc(m.home)} −${Math.round(R.simAdj.h.attackAdj * 100)}% • serangan ${U.esc(m.away)} −${Math.round(R.simAdj.a.attackAdj * 100)}% • penalti keyakinan −${R.simAdj.h.confPenalty + R.simAdj.a.confPenalty} poin (confidence ${R.confidence}/100).
+       </div>` : '';
+  return `
+    <div class="card" style="margin-top:16px">
+      <div class="card-title">${UI.icon('player', 18)} Player Impact Analysis & Simulator Absensi</div>
+      ${hasRoster ? `
+        <p class="tiny muted" style="margin:0 0 10px">Data roster resmi ESPN (sumber yang sudah berjalan). Sumber aktif tidak menyediakan laporan cedera/suspensi — karena itu sediakan skenario sendiri: pilih pemain yang diperkirakan absen, engine menghitung dampaknya ke Attack Strength, Team Confidence & probabilitas. Pemain bertanda ★ = pemain kunci (teratas ESPN).</p>
+        <div class="grid g2">
+          <div>
+            <label class="tiny" style="font-weight:700">Tanpa pemain — ${U.esc(m.home)}</label>
+            <select class="input" id="iq-sel-h" style="width:100%;margin-top:5px">${mkOpts(ph.roster, (simNow.absentH || [])[0], ph.keyPlayers)}</select>
+          </div>
+          <div>
+            <label class="tiny" style="font-weight:700">Tanpa pemain — ${U.esc(m.away)}</label>
+            <select class="input" id="iq-sel-a" style="width:100%;margin-top:5px">${mkOpts(pa.roster, (simNow.absentA || [])[0], pa.keyPlayers)}</select>
+          </div>
+        </div>
+        ${simInfo}
+      ` : `
+        <p class="tiny muted">Roster ESPN belum tersedia utk kedua tim (tim tidak ter-cover klasemen ESPN / sedang dimuat). Data cedera & suspensi tidak disediakan sumber yang berjalan — modul dampak pemain aktif dalam <b>mode terbatas</b>: bobot faktor pemain otomatis diturunkan dan tidak ada keyakinan palsu. Buka ulang tab ini setelah roster termuat.</p>
+      `}
+    </div>`;
+};
+
+/* ---------- 10. Data Fusion & Quality ---------- */
+IQE.UIx.fusionCard = function (R, m) {
+  const wsum = R.models.reduce((s, x) => s + x.weight, 0) || 1;
+  return `
+    <div class="card" style="margin-top:16px">
+      <div class="card-title">${UI.icon('compare', 18)} Data Fusion & Data Quality Control</div>
+      <div class="grid g2">
+        <div>
+          <b class="tiny">Agregasi multi-sumber (Statistical Data Fusion)</b>
+          <div class="tbl-wrap" style="margin-top:6px"><table class="tbl">
+            <thead><tr><th>Model</th><th>1 / X / 2</th><th>Bobot</th></tr></thead>
+            <tbody>${R.models.map(mo => `<tr>
+              <td style="white-space:normal;font-size:11.5px">${U.esc(mo.label)}</td>
+              <td class="mono tiny">${U.pct(mo.pH, 0)} / ${U.pct(mo.pD, 0)} / ${U.pct(mo.pA, 0)}</td>
+              <td class="mono tiny">${Math.round(mo.weight / wsum * 100)}%</td>
+            </tr>`).join('')}</tbody>
+          </table></div>
+          <p class="tiny muted" style="margin-top:6px">Gabungan akhir sebelum tilt faktor: ${U.pct(R.fusionBase.pH, 0)} / ${U.pct(R.fusionBase.pD, 0)} / ${U.pct(R.fusionBase.pA, 0)} — lalu disesuaikan 7 kelompok faktor berbobot dinamis.</p>
+        </div>
+        <div>
+          <b class="tiny">Validasi & kualitas data</b>
+          <div style="display:grid;gap:5px;margin-top:6px">
+            ${R.quality.checks.map(c => `
+              <div style="display:flex;gap:8px;align-items:flex-start;padding:6px 9px;border-radius:8px;background:${c.ok ? 'var(--accent-soft)' : 'rgba(248,113,113,.08)'}">
+                <span style="color:${c.ok ? 'var(--accent)' : 'var(--danger)'};flex:none;margin-top:1px">${UI.icon(c.ok ? 'check' : 'close', 13)}</span>
+                <div class="tiny"><b>${U.esc(c.label)}</b> <span class="muted">— ${U.esc(c.detail)}</span></div>
+              </div>`).join('')}
+          </div>
+        </div>
+      </div>
+      <p class="tiny muted" style="margin-top:10px">Arsitektur modular (v${IQE.VERSION}): Index → Stats/Form/Venue/Fatigue/Context/Tactics/Players → Quality → Fusion → Model → Explain; hasil di-cache ${Math.round(IQE.Cache.TTL / 60e3)} menit & otomatis dihitung ulang saat data sumber diperbarui. Riwayat dideduplikasi antar sumber; laga tanpa skor dibuang; timestamp diverifikasi.</p>
+    </div>`;
+};
+
+/* ---------- 11. Explainable AI ---------- */
+IQE.UIx.explainCard = function (R, m) {
+  return `
+    <div class="card" style="margin-top:16px">
+      <div class="card-title">${UI.icon('brain', 18)} Explainable AI — Penjelasan Lengkap</div>
+      <div class="explain"><ul style="list-style:none;margin:0;padding:0">
+        ${R.explain.map(x => `<li style="margin:9px 0">• ${x}</li>`).join('')}
+      </ul></div>
+      <div class="grid g2" style="margin-top:12px">
+        <div style="padding:9px 12px;border-radius:10px;background:var(--accent-soft)"><b class="tiny">Ringkasan Output</b>
+          <div class="tiny muted" style="margin-top:4px">Probabilitas 1X2: ${U.pct(R.final.pH)} / ${U.pct(R.final.pD)} / ${U.pct(R.final.pA)} • estimasi gol ${R.lambdas.lh.toFixed(2)} + ${R.lambdas.la.toFixed(2)} = ${(R.lambdas.lh + R.lambdas.la).toFixed(2)} • confidence ${R.confidence}/100 • reliability ${R.reliability}/100</div>
+        </div>
+        <div style="padding:9px 12px;border-radius:10px;background:var(--accent2-soft)"><b class="tiny">Metodologi</b>
+          <div class="tiny muted" style="margin-top:4px">Model Poisson berbobot waktu (Dixon-Coles ringan), venue-split, penyesuaian momentum/kesegaran/absensi, fusi dengan konsensus pasar (de-vig) & engine lama, tilt 7 faktor berbobot dinamis. Semua angka dapat ditelusuri ke komponen di atas.</div>
+        </div>
+      </div>
+    </div>`;
+};
+
+/* ---------- interaksi panel (simulator absensi) ---------- */
+IQE.UIx.bindPanel = function (panel, m, R) {
+  const selH = panel.querySelector('#iq-sel-h'), selA = panel.querySelector('#iq-sel-a');
+  const onSel = () => {
+    const sim = {
+      absentH: selH && selH.value ? [selH.value] : [],
+      absentA: selA && selA.value ? [selA.value] : [],
+    };
+    IQE.UIx._simMap.set(m.id, (sim.absentH.length || sim.absentA.length) ? sim : null);
+    IQE.UIx.renderPanel(panel, m);
+  };
+  if (selH) selH.addEventListener('change', onSel);
+  if (selA) selA.addEventListener('change', onSel);
+};
+
+
+/* ================================================================
+   IQE — BOOTSTRAP LAYER IQ
+   Aktifkan hooks setelah aplikasi utama siap. Layer ini sepenuhnya
+   pasif: bila gagal, aplikasi asli tetap berjalan tanpa perubahan.
+   ================================================================ */
+window.IQE = IQE;
+
+(function bootIQ() {
+  const ready = () => !!(window.Sources && window.Router && window.AIE && window.UI && window.U && window.Views);
+  if (ready()) { IQE.Hooks.install(); return; }
+  let n = 0;
+  const t = setInterval(() => {
+    n++;
+    if (ready()) { clearInterval(t); IQE.Hooks.install(); }
+    else if (n > 40) clearInterval(t);   /* 10 dtk: menyerah tanpa error */
+  }, 250);
 })();
 
 </script>
